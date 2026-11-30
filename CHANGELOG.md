@@ -2,6 +2,24 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.3] - 2026-11-30
+
+### Linux Verification, SHA-Pinned CI, Actionlint & Publish Metadata
+
+### Added
+- **SHA-Pinned CI & Dependabot (`.github/workflows/ci.yml`, `.github/dependabot.yml`)**:
+  - Pinned all third-party GitHub Actions to full commit SHAs with version comments, added explicit least-privilege `permissions: contents: read` and `concurrency` cancellation, removed the conflicting explicit pnpm version input in favor of `packageManager`, fixed the `actionlint`-flagged `secrets` context reference in step `if:` (`HAS_LIVE_LLM_KEYS`), and validated `.github/workflows/ci.yml` cleanly with `rhysd/actionlint:latest`.
+  - Added weekly Dependabot update schedules for `npm` (pnpm workspace), `github-actions`, and `docker`.
+- **Community & Package Hygiene (`README.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`, `packages/*/package.json`)**:
+  - Added README CI/License/Node badges (with `OWNER/REPO` placeholders for remote setup), structured bug/feature issue forms + PR template, and `"files": ["dist"]` allowlists across all 7 workspace packages so `pnpm pack --dry-run` excludes tests, `.env*`, workspaces data, and live transcripts.
+- **Native Linux Container Verification (`node:22-bookworm`)**:
+  - Aligned `packageManager` (`pnpm@12.23.0`) and `engines` (`node >= 22.0.0`, `pnpm >= 12.0.0`) across `package.json`, `README.md`, and CI, and verified `./run.sh check` cleanly inside a native `node:22-bookworm` container (with Docker-in-Docker limitations documented).
+
+### Security
+- Sanitized developer prefix paths (`<custom-npm-prefix>`, `<USER_HOME>`) and legacy project identifiers in `docs/HARDCODED-AUDIT.md` (`secret-scan` CLEAN).
+
+---
+
 ## [1.1.2] - 2026-11-30
 
 ### Public Publish Readiness, Cross-Platform Launchers & CI Hardening
