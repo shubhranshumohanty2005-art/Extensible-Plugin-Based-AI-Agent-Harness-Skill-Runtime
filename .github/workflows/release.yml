@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release-build-and-package:
+    runs-on: ubuntu-latest
+    env:
+      SANDBOX_MODE: local
+      MOCK_PROVIDER: "true"
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify no leaked secrets
+        run: pnpm run secret-scan
+
+      - name: Build, typecheck, lint, and test
+        run: |
+          pnpm -r build
+          pnpm -r typecheck
+          pnpm run lint
+          pnpm -r test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build release Docker image (no push by default)
+        run: |
+          docker build -t ghcr.io/${{ github.repository }}:${{ github.ref_name }} -t ghcr.io/${{ github.repository }}:latest .
+
+      - name: Log in to GHCR (opt-in only via ENABLE_GHCR_PUSH=true)
+        if: vars.ENABLE_GHCR_PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push release Docker image to GHCR (opt-in)
+        if: vars.ENABLE_GHCR_PUSH == 'true'
+        run: |
+          docker push ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          docker push ghcr.io/${{ github.repository }}:latest

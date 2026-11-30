@@ -2,7 +2,9 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
-## Phase 4 — React Flow DAG Studio, Portability, CI & Release Polish
+## [1.0.0] - 2026-11-30
+
+### Phase 4 — React Flow DAG Studio, Portability, Security Hardening & Release Automation
 
 ### Added
 - **React Flow DAG Studio (`packages/web`)**:
@@ -12,14 +14,21 @@ All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Ag
   - **Diff & Cost** comparison view (`GET /sessions/:id/cost-report` and branch diff) with side-by-side unique node lists and Groq vs. NIM latency/token SVG chart.
   - **ApprovalModal** displaying high-risk tool details and prompt-injection taint warnings with Approve/Deny controls.
   - Role-gated **Admin** telemetry panel (`Users & Roles`, filterable `Audit Log` with JSON/CSV export, `Plugins` reload, `Skills` token stats, `Providers` status).
+  - Real-browser manual verification checklist (`docs/MANUAL-TEST.md`) and explicit `PW_CHANNEL=chromium` / `msedge` Playwright configuration.
 - **Server & Store Extensions (`packages/server`, `packages/store`)**:
   - `GET /sessions/:id/tree`: added `?branch=` filter alongside `?offset=` and `?limit=` pagination metadata (`totalCount`, `hasMore`).
   - `POST /sessions/:id/replay`: read-only SSE replay stream (`replay_start`, `replay_node`, `replay_end`) for timeline playback.
-  - `GET /sessions/:id/export` & `POST /sessions/import`: portable JSON DAG bundles (SecretRedactor-scrubbed on export; Zod-validated, cycle-checked, topologically re-ordered, assigned fresh session/node IDs, and re-keyed to importer's `uid` on import).
-- **Testing, Containers & CI**:
+  - `GET /sessions/:id/export` & `POST /sessions/import`: portable JSON DAG bundles (`SecretRedactor`-scrubbed on export; Zod-validated, cycle-checked, topologically re-ordered, assigned fresh session/node IDs, and re-keyed to importer's `uid` on import).
+- **Security, Testing, Containers & Release CI**:
+  - Added `SECURITY.md` (vulnerability reporting and key rotation guide for Groq, NVIDIA NIM, Firebase Service Account, Firebase Web API key, and `hk_` keys), `scripts/secret-scan.mjs`, and `.githooks/pre-commit` (`core.hooksPath`) scanning staged files without printing secret values.
   - Added Vitest + React Testing Library suite (`packages/web/src/studio.test.tsx`) covering DAG layout/collapse, SSE reducer, `ForkDialog`, `ApprovalModal`, `AdminPanel`, Fetch Bearer SSE header/URL guarantees, keyboard shortcuts, and theme switching.
   - Added sequential Playwright E2E suite (`packages/web/e2e/studio.spec.ts`) against Firebase Auth Emulator + `MockProvider` using deterministic `PW_CHANNEL` selection and `data-testid`/`role` selectors, capturing Studio screenshots (`approval-modal.png`, `studio-dag.png`, `branch-diff-cost.png`, `admin-panel.png`).
-  - Added `LICENSE`, `CONTRIBUTING.md`, `.dockerignore`, multi-stage non-root `Dockerfile`, `docker-compose.yml` (opt-in `docker-sandbox` profile with root-equivalent socket warning), and `.github/workflows/ci.yml`.
+  - Added `LICENSE`, `CONTRIBUTING.md`, `.dockerignore`, multi-stage non-root `Dockerfile`, `docker-compose.yml` (opt-in `docker-sandbox` profile with root-equivalent socket warning), `.github/workflows/ci.yml` (with non-blocking `pnpm audit --prod` and manual `workflow_dispatch` Emulator E2E), `.github/workflows/release.yml` (tag `v*` build + optional GHCR push behind `ENABLE_GHCR_PUSH`), and `.github/dependabot.yml`.
+  - Bumped root and all workspace package manifests to `1.0.0`.
+
+### Removed
+- Removed legacy Phase 1 DOM script (`packages/web/src/main.ts`), `main.tsx` indirection (making `packages/web/src/App.tsx` the single Vite entry point via `index.html`), `buildStreamUrl`, and the server's `POST /sessions/:id/stream-ticket` / `?ticket=` query-string SSE flow; all SSE streams now require `Authorization: Bearer ...` headers and reject `?token=`, `?apiKey=`, `?access_token=`, and `?ticket=` with HTTP `401`.
+- Moved Firebase web client keys (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MEASUREMENT_ID`) out of source (`packages/web/src/firebase.ts`) into Vite env vars loaded from `.env`.
 
 ### Fixed
 - **React Flow live-node visibility**: Switched `DagCanvas` to `useNodesState` / `useEdgesState` preserving `measured` dimensions across live SSE updates so earlier nodes never revert to `visibility: hidden` during streaming.

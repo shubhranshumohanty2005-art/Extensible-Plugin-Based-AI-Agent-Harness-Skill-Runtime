@@ -12,19 +12,25 @@ async function launchDeterministicBrowser(): Promise<{
   skipReason?: string;
 }> {
   const configuredChannel = process.env.PW_CHANNEL?.trim();
-  const channel = configuredChannel || (process.platform === 'win32' ? 'msedge' : undefined);
+  const channel =
+    configuredChannel === 'chromium'
+      ? undefined
+      : configuredChannel || (process.platform === 'win32' ? 'msedge' : undefined);
+  const label = configuredChannel || (channel ?? 'bundled-chromium');
   try {
     const browser = await chromium.launch({
       headless: true,
       ...(channel ? { channel } : {}),
-      timeout: 15_000,
+      timeout: 30_000,
     });
     return { browser };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const skipReason = `Playwright browser unavailable (PW_CHANNEL=${label}): ${msg}`;
+    console.warn(`[e2e] ${skipReason}`);
     return {
       browser: null,
-      skipReason: `Playwright browser unavailable (PW_CHANNEL=${channel ?? 'bundled-chromium'}): ${msg}`,
+      skipReason,
     };
   }
 }
