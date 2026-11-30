@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DockerExecutor, createSandboxExecutor } from './executor.js';
@@ -59,7 +59,10 @@ describe('Phase 3: DockerExecutor Hardened Container Sandbox', () => {
     if (!dockerAvailable) return;
 
     const dir = mkdtempSync(path.join(tmpdir(), 'harness-dk-run-'));
-    writeFileSync(path.join(dir, 'sample.txt'), 'hello-from-workspace', 'utf8');
+    chmodSync(dir, 0o755);
+    const sampleFile = path.join(dir, 'sample.txt');
+    writeFileSync(sampleFile, 'hello-from-workspace', 'utf8');
+    chmodSync(sampleFile, 0o644);
     const executor = new DockerExecutor({ image: 'node:22-alpine', workspaceMode: 'ro' });
     cleanups.push(async () => {
       await executor.cleanupAll();

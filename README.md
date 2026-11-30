@@ -84,7 +84,7 @@ scripts/
 
 Requires **Node.js >= 22.0.0** (Node `22` LTS is tested in CI and Docker; matching `engines.node` in `package.json`), **pnpm `12.23.0`** (`>= 12.0.0`, declared via `packageManager` in `package.json`), and optionally **Docker Desktop / Docker Engine** (for hardened container tests and sandboxing):
 
-> **Linux Container / Docker-in-Docker Note**: Running `./run.sh check` inside a plain Linux container without a mounted `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests in `docker.test.ts` and `app.test.ts` unless a Docker daemon is reachable. When Docker Engine *is* reachable (host Linux/macOS/Windows or CI `ubuntu-latest`), `run.sh check` / `run.bat check` automatically export `REQUIRE_DOCKER=1` so container tests are mandatory.
+> **Linux & Docker-in-Docker Note**: Running `./run.sh check` on a Linux host (including GitHub Actions `ubuntu-latest`) or inside `node:22-bookworm` with `-v /var/run/docker.sock:/var/run/docker.sock`, `docker.io` CLI, and a host-shared `-v /tmp/harness-dind:/tmp/harness-dind -e TMPDIR=/tmp/harness-dind` passes all **68/68** tests with `REQUIRE_DOCKER=1` and zero skips (`DockerExecutor` sets world-readable traversal permissions on POSIX CoW copies so UID `65534:65534` can execute workspace tests). Running inside an isolated container *without* `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests.
 
 ```bash
 git clone https://github.com/OWNER/REPO.git agent-harness

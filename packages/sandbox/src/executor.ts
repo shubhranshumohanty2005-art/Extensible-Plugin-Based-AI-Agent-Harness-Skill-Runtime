@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -39,6 +39,29 @@ function shouldSkipCowEntry(srcPath: string): boolean {
   }
   if (base.endsWith('.pem') || base.endsWith('.key')) return true;
   return false;
+}
+
+/**
+ * Ensures the unprivileged sandbox UID (65534:65534) can traverse and read CoW copies on POSIX hosts,
+ * since `mkdtempSync` creates 0700 directories owned by the host server UID.
+ */
+function makeTreeReadableByContainer(rootDir: string): void {
+  if (process.platform === 'win32') return;
+  try {
+    chmodSync(rootDir, 0o755);
+    for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        makeTreeReadableByContainer(fullPath);
+      } else if (entry.isFile()) {
+        const mode = statSync(fullPath).mode & 0o777;
+        chmodSync(fullPath, mode | 0o444);
+      }
+    }
+  } catch {
+    // Best effort: preserve container launch if host filesystem disallows chmod
+  }
 }
 
 export class LocalExecutor implements Executor {
@@ -262,6 +285,7 @@ export class DockerExecutor implements Executor {
           filter: (src) => !shouldSkipCowEntry(src),
         });
       }
+      makeTreeReadableByContainer(tempWorkspace);
       return {
         bindSpec: `${toDockerHostBindPath(tempWorkspace)}:/workspace:rw`,
         cleanup: () => {
