@@ -4,21 +4,25 @@ setlocal enabledelayedexpansion
 pushd "%~dp0" >nul 2>&1
 if errorlevel 1 (
   echo [ERROR] Failed to change directory to repository root.
-  if not "%HARNESS_NO_PAUSE%"=="1" pause
+  call :maybe_pause
   exit /b 1
 )
 
 set "LAST_EXIT=0"
 set "CLI_ARG=%~1"
+set "CLI_ARG2=%~2"
+set "MENU_MSG="
+
+set "IS_TTY=0"
+node -e "process.exit(process.stdin.isTTY ? 0 : 1)" >nul 2>&1
+if not errorlevel 1 set "IS_TTY=1"
 
 call :check_prerequisites
-if errorlevel 1 (
-  set "LAST_EXIT=!ERRORLEVEL!"
-  goto :fail_exit
-)
+set "LAST_EXIT=!ERRORLEVEL!"
+if not "!LAST_EXIT!"=="0" goto :fail_exit
 
-if not "%CLI_ARG%"=="" (
-  call :dispatch_arg "%CLI_ARG%"
+if not "!CLI_ARG!"=="" (
+  call :dispatch_arg "!CLI_ARG!" "!CLI_ARG2!"
   set "LAST_EXIT=!ERRORLEVEL!"
   if not "!LAST_EXIT!"=="0" goto :fail_exit
   popd >nul 2>&1
@@ -33,6 +37,11 @@ echo ===========================================================================
 echo   Root: "%CD%"
 echo   pnpm: !PNPM_DISPLAY!
 echo.
+if defined MENU_MSG (
+  echo   [WARN] !MENU_MSG!
+  echo.
+  set "MENU_MSG="
+)
 echo   [1] Start the Studio (API + built web bundle at http://127.0.0.1:3100/)
 echo   [2] Dev mode (API server + Vite dev frontend in two windows)
 echo   [3] CLI demo (pnpm demo)
@@ -41,64 +50,114 @@ echo   [5] Live provider smoke test (pnpm smoke:live)
 echo   [6] Firebase Auth Emulator smoke + Playwright E2E
 echo   [7] Docker build and run (docker build + docker compose up)
 echo   [8] Exit
+echo   [A] Run everything
 echo.
 set "CHOICE="
-set /p "CHOICE=Select an option [1-8]: "
+set /p "CHOICE=Select an option [1-8, A]: "
 
-if "%CHOICE%"=="1" call :mode_start
-if "%CHOICE%"=="2" call :mode_dev
-if "%CHOICE%"=="3" call :mode_demo
-if "%CHOICE%"=="4" call :mode_check
-if "%CHOICE%"=="5" call :mode_smoke
-if "%CHOICE%"=="6" call :mode_e2e
-if "%CHOICE%"=="7" call :mode_docker
-if "%CHOICE%"=="8" (
-  popd >nul 2>&1
-  exit /b 0
+if not defined CHOICE (
+  if "!IS_TTY!"=="0" (
+    popd >nul 2>&1
+    exit /b 0
+  )
+  set "MENU_MSG=Invalid option. Please select 1-8 or A."
+  goto :menu_loop
 )
 
-set "LAST_EXIT=!ERRORLEVEL!"
+set "LAST_EXIT=0"
+if "!CHOICE!"=="1" (
+  call :mode_start
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="2" (
+  call :mode_dev
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="3" (
+  call :mode_demo
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="4" (
+  call :mode_check
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="5" (
+  call :mode_smoke
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="6" (
+  call :mode_e2e
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="7" (
+  call :mode_docker
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else if "!CHOICE!"=="8" (
+  popd >nul 2>&1
+  exit /b 0
+) else if /I "!CHOICE!"=="A" (
+  call :mode_all
+  set "LAST_EXIT=!ERRORLEVEL!"
+) else (
+  echo Invalid option: "!CHOICE!". Please choose 1-8 or A.
+  set "MENU_MSG=Invalid option. Please choose 1-8 or A."
+  goto :menu_loop
+)
+
 if not "!LAST_EXIT!"=="0" (
   echo.
   echo [ERROR] Command failed with exit code !LAST_EXIT!.
-  if not "%HARNESS_NO_PAUSE%"=="1" pause
 ) else (
   echo.
-  if not "%HARNESS_NO_PAUSE%"=="1" pause
 )
+call :maybe_pause
 goto :menu_loop
+
+:maybe_pause
+if "%HARNESS_NO_PAUSE%"=="1" exit /b 0
+if "!IS_TTY!"=="0" exit /b 0
+pause
+exit /b 0
 
 :dispatch_arg
 set "CMD=%~1"
+set "SUB_ARG=%~2"
+set "CMD_EXIT=0"
 if /I "!CMD!"=="start" (
   call :mode_start
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="dev" (
   call :mode_dev
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="demo" (
   call :mode_demo
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="check" (
   call :mode_check
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="smoke" (
   call :mode_smoke
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="e2e" (
   call :mode_e2e
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
 if /I "!CMD!"=="docker" (
   call :mode_docker
-  exit /b !ERRORLEVEL!
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
 )
-echo [ERROR] Unknown command "!CMD!". Supported: start, dev, demo, check, smoke, e2e, docker
+if /I "!CMD!"=="all" (
+  call :mode_all "!SUB_ARG!"
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
+)
+echo [ERROR] Unknown command "!CMD!". Supported: start, dev, demo, check, smoke, e2e, docker, all
 exit /b 2
 
 :check_prerequisites
@@ -238,6 +297,15 @@ if errorlevel 1 (
 )
 exit /b 0
 
+:has_live_llm_keys
+node -e "const fs=require('fs'); const env={}; if(fs.existsSync('.env')){ for(const line of fs.readFileSync('.env','utf8').split(/\r?\n/)){ const m=line.match(/^([A-Z0-9_]+)=(.*)$/); if(m) env[m[1]]=m[2].trim(); } } const hasLive=Boolean(env.GROQ_API_KEY || env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.NVIDIA_API_KEY); process.exit(hasLive?0:1);" >nul 2>&1
+exit /b !ERRORLEVEL!
+
+:spawn_browser_opener
+if "%HARNESS_NO_BROWSER%"=="1" exit /b 0
+start "" /B powershell -NoProfile -Command "$p=if($env:PORT){$env:PORT}else{'3100'}; $u='http://127.0.0.1:'+$p; for($i=0; $i -lt 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri ($u+'/health') -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process ($u+'/'); break } } catch {}; Start-Sleep -Milliseconds 500 }" >nul 2>&1
+exit /b 0
+
 :mode_start
 call :ensure_deps
 if errorlevel 1 exit /b !ERRORLEVEL!
@@ -246,11 +314,10 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 call :configure_loopback_env
 set "STUDIO_URL=http://127.0.0.1:!PORT!/"
 echo [start] Starting Agent Harness Studio on !STUDIO_URL! ^(HOST=!HOST!^)...
-if not "%HARNESS_NO_BROWSER%"=="1" (
-  start "" /B powershell -NoProfile -Command "$p=if($env:PORT){$env:PORT}else{'3100'}; $u='http://127.0.0.1:'+$p; for($i=0; $i -lt 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri ($u+'/health') -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process ($u+'/'); break } } catch {}; Start-Sleep -Milliseconds 500 }" >nul 2>&1
-)
+call :spawn_browser_opener
 node "packages\server\dist\bin.js"
-exit /b !ERRORLEVEL!
+set "START_EC=!ERRORLEVEL!"
+exit /b !START_EC!
 
 :mode_dev
 call :ensure_deps
@@ -259,13 +326,15 @@ call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :configure_loopback_env
 echo [dev] Launching API server ^(127.0.0.1:3100^) and Vite dev server ^(http://localhost:5173^)...
+set "HARNESS_PNPM=!PNPM_BIN!"
+set "HARNESS_PNPM_NPX=!PNPM_IS_NPX!"
 if "!PNPM_IS_NPX!"=="1" (
-  start "Agent Harness Server" /D "%CD%" cmd /S /k "set HOST=127.0.0.1 && npx --yes pnpm dev:server"
-  start "Agent Harness Web (Vite)" /D "%CD%" cmd /S /k "npx --yes pnpm dev:web"
+  start "Agent Harness Server" /D "%CD%" cmd /S /k "npx --yes pnpm dev:server"
+  start "Agent Harness Web (Vite)" /D "%CD%" cmd /S /k "npx --yes pnpm --filter @agent-harness/web dev"
 ) else (
-  set "HARNESS_PNPM=!PNPM_BIN!"
-  start "Agent Harness Server" /D "%CD%" cmd /S /k "set HOST=127.0.0.1 && call "!HARNESS_PNPM!" dev:server"
-  start "Agent Harness Web (Vite)" /D "%CD%" cmd /S /k "call "!HARNESS_PNPM!" dev:web"
+  for %%I in ("!PNPM_BIN!") do set "PATH=%%~dpI;!PATH!"
+  start "Agent Harness Server" /D "%CD%" cmd /S /k "call "%HARNESS_PNPM%" dev:server"
+  start "Agent Harness Web (Vite)" /D "%CD%" cmd /S /k "call "%HARNESS_PNPM%" --filter @agent-harness/web dev"
 )
 exit /b 0
 
@@ -304,28 +373,31 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 call :run_pnpm smoke:live
 exit /b !ERRORLEVEL!
 
+:find_firebase_cli
+set "FIREBASE_BIN="
+if exist "D:\npm-global\firebase.cmd" (
+  set "FIREBASE_BIN=D:\npm-global\firebase.cmd"
+  exit /b 0
+)
+for /f "delims=" %%F in ('where firebase 2^>nul') do (
+  if not defined FIREBASE_BIN set "FIREBASE_BIN=%%F"
+)
+if not defined FIREBASE_BIN exit /b 1
+exit /b 0
+
 :mode_e2e
 call :ensure_deps
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
-set "FIREBASE_BIN="
-if exist "D:\npm-global\firebase.cmd" (
-  set "FIREBASE_BIN=D:\npm-global\firebase.cmd"
-) else (
-  for /f "delims=" %%F in ('where firebase 2^>nul') do (
-    if not defined FIREBASE_BIN set "FIREBASE_BIN=%%F"
-  )
-)
-if not defined FIREBASE_BIN (
+call :find_firebase_cli
+if errorlevel 1 (
   echo [ERROR] Firebase CLI ^(`firebase`^) not found. Install via `npm install -g firebase-tools`.
   exit /b 1
 )
-if "!PNPM_IS_NPX!"=="1" (
-  call "!FIREBASE_BIN!" emulators:exec --only auth --project extensible-plugin-based-ai "npx --yes pnpm smoke:emulator && npx --yes pnpm --filter @agent-harness/web test:e2e"
-) else (
-  call "!FIREBASE_BIN!" emulators:exec --only auth --project extensible-plugin-based-ai "!PNPM_BIN! smoke:emulator && !PNPM_BIN! --filter @agent-harness/web test:e2e"
-)
+set "HARNESS_PNPM=!PNPM_BIN!"
+set "HARNESS_PNPM_NPX=!PNPM_IS_NPX!"
+call "!FIREBASE_BIN!" emulators:exec --only auth --project extensible-plugin-based-ai "cmd /c scripts\e2e-exec.cmd"
 exit /b !ERRORLEVEL!
 
 :mode_docker
@@ -338,9 +410,193 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 docker compose up
 exit /b !ERRORLEVEL!
 
+:record_result
+set /a RES_COUNT+=1
+set "RES_NAME_!RES_COUNT!=%~1"
+set "RES_STAT_!RES_COUNT!=%~2"
+set "RES_NOTE_!RES_COUNT!=%~3"
+if /I "%~2"=="FAIL" set "ALL_HAS_FAIL=1"
+exit /b 0
+
+:mode_all
+set "ALL_NO_START=0"
+if /I "%~1"=="--no-start" set "ALL_NO_START=1"
+set "RES_COUNT=0"
+set "ALL_HAS_FAIL=0"
+
+echo.
+echo ============================================================================
+echo   Running All Stages ^(NO_START=!ALL_NO_START!^)
+echo ============================================================================
+
+echo.
+echo --- Stage 1: Setup ^(deps and build^) ---
+call :ensure_deps
+set "S1_DEPS=!ERRORLEVEL!"
+set "S1_BUILD=0"
+if "!S1_DEPS!"=="0" (
+  call :ensure_build
+  set "S1_BUILD=!ERRORLEVEL!"
+)
+if "!S1_DEPS!"=="0" if "!S1_BUILD!"=="0" (
+  call :record_result "1. Setup" "PASS" "Prerequisites, dependencies, and dist ready"
+) else (
+  call :record_result "1. Setup" "FAIL" "ensure_deps=!S1_DEPS! ensure_build=!S1_BUILD!"
+)
+
+echo.
+echo --- Stage 2: Checks ^(build, typecheck, lint, test, secret-scan^) ---
+call :run_pnpm -r build
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "2a. Check: build" "PASS" "pnpm -r build succeeded"
+) else (
+  call :record_result "2a. Check: build" "FAIL" "exit !SC!"
+)
+
+call :run_pnpm -r typecheck
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "2b. Check: typecheck" "PASS" "pnpm -r typecheck succeeded"
+) else (
+  call :record_result "2b. Check: typecheck" "FAIL" "exit !SC!"
+)
+
+call :run_pnpm run lint
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "2c. Check: lint" "PASS" "pnpm run lint succeeded"
+) else (
+  call :record_result "2c. Check: lint" "FAIL" "exit !SC!"
+)
+
+call :run_pnpm -r test
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "2d. Check: test" "PASS" "pnpm -r test succeeded"
+) else (
+  call :record_result "2d. Check: test" "FAIL" "exit !SC!"
+)
+
+call :run_pnpm run secret-scan
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "2e. Check: secret-scan" "PASS" "Zero leaked secrets found"
+) else (
+  call :record_result "2e. Check: secret-scan" "FAIL" "exit !SC!"
+)
+
+echo.
+echo --- Stage 3: CLI demo ---
+call :run_pnpm demo
+set "SC=!ERRORLEVEL!"
+if "!SC!"=="0" (
+  call :record_result "3. CLI demo" "PASS" "pnpm demo committed DAG session"
+) else (
+  call :record_result "3. CLI demo" "FAIL" "exit !SC!"
+)
+
+echo.
+echo --- Stage 4: Live provider smoke ---
+call :has_live_llm_keys
+if errorlevel 1 (
+  echo [SKIPPED] Live provider smoke: neither GROQ_API_KEY nor NVIDIA_API_KEY is set.
+  call :record_result "4. Live smoke" "SKIPPED" "GROQ_API_KEY and NVIDIA_API_KEY not set"
+) else (
+  call :run_pnpm smoke:live
+  set "SC=!ERRORLEVEL!"
+  if "!SC!"=="0" (
+    call :record_result "4. Live smoke" "PASS" "Groq, NIM, and fallback verified"
+  ) else (
+    call :record_result "4. Live smoke" "FAIL" "exit !SC!"
+  )
+)
+
+echo.
+echo --- Stage 5: Emulator + Playwright E2E ---
+java -version >nul 2>&1
+if errorlevel 1 (
+  echo [SKIPPED] Emulator + E2E: Java is missing from PATH.
+  call :record_result "5. Emulator + E2E" "SKIPPED" "Java runtime missing"
+) else (
+  call :find_firebase_cli
+  if errorlevel 1 (
+    echo [SKIPPED] Emulator + E2E: Firebase CLI is missing.
+    call :record_result "5. Emulator + E2E" "SKIPPED" "Firebase CLI missing"
+  ) else (
+    call :mode_e2e
+    set "SC=!ERRORLEVEL!"
+    if "!SC!"=="0" (
+      call :record_result "5. Emulator + E2E" "PASS" "smoke:emulator and Playwright passed"
+    ) else (
+      call :record_result "5. Emulator + E2E" "FAIL" "exit !SC!"
+    )
+  )
+)
+
+echo.
+echo --- Stage 6: Docker build ---
+if not "!DOCKER_AVAILABLE!"=="1" (
+  echo [SKIPPED] Docker build: Docker Engine unavailable.
+  call :record_result "6. Docker build" "SKIPPED" "Docker Engine unavailable"
+) else (
+  docker build -t agent-harness:local .
+  set "SC=!ERRORLEVEL!"
+  if "!SC!"=="0" (
+    call :record_result "6. Docker build" "PASS" "Built agent-harness:local image"
+  ) else (
+    call :record_result "6. Docker build" "FAIL" "exit !SC!"
+  )
+)
+
+echo.
+echo --- Stage 7: Start the Studio ---
+if "!ALL_NO_START!"=="1" (
+  echo [SKIPPED] Start the Studio: --no-start specified.
+  call :record_result "7. Start Studio" "SKIPPED" "--no-start"
+) else (
+  call :configure_loopback_env
+  echo [start] Launching Agent Harness Server window on http://127.0.0.1:!PORT!/...
+  start "Agent Harness Server" /D "%CD%" cmd /S /k "node packages\server\dist\bin.js"
+  node -e "const port=process.env.PORT||'3100'; const url='http://127.0.0.1:'+port+'/health'; const deadline=Date.now()+30000; async function poll(){ while(Date.now()<deadline){ try{ const r=await fetch(url); if(r.status===200){ process.exit(0); } }catch{} await new Promise(r=>setTimeout(r,500)); } process.exit(1); } poll();"
+  set "SC=!ERRORLEVEL!"
+  if "!SC!"=="0" (
+    if not "%HARNESS_NO_BROWSER%"=="1" (
+      powershell -NoProfile -Command "Start-Process ('http://127.0.0.1:' + (if($env:PORT){$env:PORT}else{'3100'}) + '/')" >nul 2>&1
+    )
+    call :record_result "7. Start Studio" "PASS" "Listening on http://127.0.0.1:!PORT!/"
+  ) else (
+    call :record_result "7. Start Studio" "FAIL" "Health check timed out after 30s"
+  )
+)
+
+call :print_summary
+exit /b !ALL_HAS_FAIL!
+
+:print_summary
+echo.
+echo ============================================================================
+echo   Run All Summary
+echo ============================================================================
+echo Stage                   Status    Reason
+echo ----------------------  --------  ------------------------------------------
+for /L %%I in (1,1,!RES_COUNT!) do (
+  set "C1=!RES_NAME_%%I!                        "
+  set "C2=!RES_STAT_%%I!          "
+  set "C3=!RES_NOTE_%%I!"
+  echo !C1:~0,22!  !C2:~0,8!  !C3!
+)
+echo ============================================================================
+if "!ALL_HAS_FAIL!"=="0" (
+  echo Overall result: PASS ^(SKIPPED stages do not fail run^)
+) else (
+  echo Overall result: FAIL ^(one or more stages failed^)
+)
+exit /b 0
+
 :fail_exit
 echo.
 echo [ERROR] Launcher exited with code !LAST_EXIT!.
-if not "%HARNESS_NO_PAUSE%"=="1" pause
+call :maybe_pause
 popd >nul 2>&1
 exit /b !LAST_EXIT!

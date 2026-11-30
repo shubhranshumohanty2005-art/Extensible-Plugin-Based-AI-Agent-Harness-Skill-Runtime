@@ -80,10 +80,12 @@ scripts/
 On Windows, double-click **`run.bat`** or invoke it from Command Prompt / PowerShell (works from any working directory; auto-detects `pnpm`, creates `.env` if missing, installs dependencies and builds only when needed, and enforces `HOST=127.0.0.1` for local Studio/Dev modes):
 
 ```powershell
-# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker)
+# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker, A=Run All)
 .\run.bat
 
 # Non-interactive modes
+.\run.bat all             # run all stages and leave Studio running
+.\run.bat all --no-start  # run all verification stages without starting Studio
 .\run.bat start
 .\run.bat dev
 .\run.bat demo
@@ -298,10 +300,12 @@ Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data
 ```powershell
 # Menu-driven launcher or non-interactive CLI modes
 .\run.bat
-.\run.bat check   # build, typecheck, lint, test, secret-scan
-.\run.bat start   # start built Studio on http://127.0.0.1:3100/
-.\run.bat dev     # launch server + Vite dev UI in two windows
-.\run.bat demo    # run CLI security-audit demo
+.\run.bat all             # run setup, checks, demo, smoke, E2E, docker build, and start Studio
+.\run.bat all --no-start  # run all stages above and skip starting Studio
+.\run.bat check           # build, typecheck, lint, test, secret-scan
+.\run.bat start           # start built Studio on http://127.0.0.1:3100/
+.\run.bat dev             # launch server + Vite dev UI in two windows
+.\run.bat demo            # run CLI security-audit demo
 
 # Install, build, typecheck, lint, and unit/RTL tests
 D:\npm-global\pnpm.cmd install
