@@ -19,6 +19,7 @@ RUN pnpm install --frozen-lockfile
 COPY packages packages
 COPY plugins plugins
 COPY skills skills
+COPY docs/screenshots/studio-dag.png docs/screenshots/studio-dag.png
 COPY harness.config.ts ./
 
 RUN pnpm -r build
