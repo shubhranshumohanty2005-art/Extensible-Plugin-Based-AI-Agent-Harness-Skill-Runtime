@@ -1,10 +1,13 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import {
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   connectAuthEmulator,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  initializeAuth,
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
@@ -98,7 +101,16 @@ export function getFirebaseAuth(): Auth {
     }
     return cachedAuth;
   }
-  const auth = getAuth(getFirebaseApp());
+  const app = getFirebaseApp();
+  let auth: Auth;
+  try {
+    auth = initializeAuth(app, {
+      persistence: browserSessionPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    auth = getAuth(app);
+  }
   if (host && !emulatorConnected) {
     connectAuthEmulator(auth, `http://${host}`, { disableWarnings: true });
     emulatorConnected = true;
