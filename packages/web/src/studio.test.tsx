@@ -608,13 +608,20 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     );
 
     vi.mocked(signInWithGoogle).mockRejectedValueOnce(
-      Object.assign(new Error('Popup blocked by browser'), { code: 'auth/popup-blocked' })
+      Object.assign(new Error('Firebase: Error (auth/unauthorized-domain).'), { code: 'auth/unauthorized-domain' })
     );
 
     window.location.hash = '#/login';
     render(<App />);
 
     await user.click(await screen.findByTestId('google-signin-btn'));
+    expect(await screen.findByTestId('unauthorized-domain-alert')).toHaveTextContent(/auth\/unauthorized-domain/i);
+
+    vi.mocked(signInWithGoogle).mockRejectedValueOnce(
+      Object.assign(new Error('Popup blocked by browser'), { code: 'auth/popup-blocked' })
+    );
+
+    await user.click(screen.getByTestId('google-signin-btn'));
     expect(await screen.findByTestId('popup-blocked-alert')).toHaveTextContent(/popup was blocked/i);
 
     vi.mocked(signInWithGoogle).mockResolvedValueOnce({

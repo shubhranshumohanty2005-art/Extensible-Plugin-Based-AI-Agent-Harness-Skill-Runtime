@@ -50,21 +50,30 @@ export function Login({
 }: LoginProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [popupBlockedMsg, setPopupBlockedMsg] = useState<string | null>(null);
+  const [unauthorizedDomainMsg, setUnauthorizedDomainMsg] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [showRealAuthHelp, setShowRealAuthHelp] = useState(false);
 
   const isDevBypass = authConfig?.mode === 'dev_bypass';
   const combinedError = localError || authError;
+  const isLoopbackIpHost =
+    typeof window !== 'undefined' && window.location.hostname === '127.0.0.1';
+
+  const handleSwitchToLocalhost = () => {
+    if (typeof window === 'undefined') return;
+    window.location.href = window.location.href.replace('://127.0.0.1', '://localhost');
+  };
 
   const handleGoogleClick = async () => {
     setSigningIn(true);
     setLocalError(null);
     setPopupBlockedMsg(null);
+    setUnauthorizedDomainMsg(null);
     try {
       const user = await signInWithGoogle({
         onPopupBlocked: () => {
           setPopupBlockedMsg(
-            'Sign-in popup was blocked by your browser. Redirecting to Google Sign-In fallback — please allow popups for 127.0.0.1 / localhost if the redirect does not complete.'
+            'Sign-in popup was blocked by your browser. Redirecting to Google Sign-In fallback — please allow popups for localhost / 127.0.0.1 if the redirect does not complete.'
           );
         },
       });
@@ -74,9 +83,14 @@ export function Login({
     } catch (err) {
       const code = (err as { code?: string }).code ?? '';
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed';
-      if (code === 'auth/popup-blocked' || /popup[-_ ]?blocked/i.test(msg)) {
+      if (code === 'auth/unauthorized-domain' || /unauthorized-domain/i.test(msg)) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this host';
+        setUnauthorizedDomainMsg(
+          `Domain "${host}" is not authorized in Firebase Console (auth/unauthorized-domain). Either open Studio on http://localhost:${typeof window !== 'undefined' && window.location.port ? window.location.port : '3100'}/#/login (pre-authorized by Firebase) or add "${host}" under Firebase Console → Build → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === 'auth/popup-blocked' || /popup[-_ ]?blocked/i.test(msg)) {
         setPopupBlockedMsg(
-          'Sign-in popup was blocked by your browser. Allow popups for 127.0.0.1 / localhost in your browser settings and retry.'
+          'Sign-in popup was blocked by your browser. Allow popups for localhost / 127.0.0.1 in your browser settings and retry.'
         );
       } else {
         setLocalError(msg);
@@ -180,6 +194,25 @@ export function Login({
             <div className="alert-banner alert-warn" role="alert">
               <AlertTriangle size={16} aria-hidden="true" />
               <span>Could not reach server auth config ({authConfigError}). Ensure server is running at {baseUrl}.</span>
+            </div>
+          )}
+
+          {unauthorizedDomainMsg && (
+            <div className="alert-banner alert-error stack" role="alert" data-testid="unauthorized-domain-alert">
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{unauthorizedDomainMsg}</span>
+              </div>
+              {isLoopbackIpHost && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleSwitchToLocalhost}
+                  data-testid="switch-localhost-btn"
+                >
+                  Open via localhost (recommended)
+                </button>
+              )}
             </div>
           )}
 

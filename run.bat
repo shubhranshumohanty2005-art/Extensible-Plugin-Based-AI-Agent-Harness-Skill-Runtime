@@ -348,7 +348,9 @@ exit /b !ERRORLEVEL!
 
 :spawn_browser_opener
 if "%HARNESS_NO_BROWSER%"=="1" exit /b 0
-start "" /B powershell -NoProfile -Command "$p=if($env:PORT){$env:PORT}else{'3100'}; $u='http://127.0.0.1:'+$p; for($i=0; $i -lt 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri ($u+'/health') -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process ($u+'/'); break } } catch {}; Start-Sleep -Milliseconds 500 }" >nul 2>&1
+set "BROWSER_HOST=127.0.0.1"
+if /I "!LOCAL_AUTH_MODE!"=="real" set "BROWSER_HOST=localhost"
+start "" /B powershell -NoProfile -Command "$p=if($env:PORT){$env:PORT}else{'3100'}; $h=if($env:BROWSER_HOST){$env:BROWSER_HOST}else{'127.0.0.1'}; $u='http://127.0.0.1:'+$p; $b='http://'+$h+':'+$p; for($i=0; $i -lt 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri ($u+'/health') -TimeoutSec 2; if($r.StatusCode -eq 200){ Start-Process ($b+'/'); break } } catch {}; Start-Sleep -Milliseconds 500 }" >nul 2>&1
 exit /b 0
 
 :mode_start
@@ -367,6 +369,7 @@ if not "!LOCAL_AUTH_MODE!"=="dev_bypass" (
   )
 )
 set "STUDIO_URL=http://127.0.0.1:!PORT!/"
+if /I "!LOCAL_AUTH_MODE!"=="real" set "STUDIO_URL=http://localhost:!PORT!/"
 echo [start] Starting Agent Harness Studio on !STUDIO_URL! ^(HOST=!HOST!^)...
 call :spawn_browser_opener
 node "packages\server\dist\bin.js"
@@ -619,10 +622,12 @@ if "!ALL_NO_START!"=="1" (
     node -e "const port=process.env.PORT||'3100'; const url='http://127.0.0.1:'+port+'/health'; const deadline=Date.now()+30000; async function poll(){ while(Date.now()<deadline){ try{ const r=await fetch(url); if(r.status===200){ process.exit(0); } }catch{} await new Promise(r=>setTimeout(r,500)); } process.exit(1); } poll();"
     set "SC=!ERRORLEVEL!"
     if "!SC!"=="0" (
+      set "BROWSER_HOST=127.0.0.1"
+      if /I "!LOCAL_AUTH_MODE!"=="real" set "BROWSER_HOST=localhost"
       if not "%HARNESS_NO_BROWSER%"=="1" (
-        powershell -NoProfile -Command "Start-Process ('http://127.0.0.1:' + (if($env:PORT){$env:PORT}else{'3100'}) + '/')" >nul 2>&1
+        powershell -NoProfile -Command "$h=if($env:BROWSER_HOST){$env:BROWSER_HOST}else{'127.0.0.1'}; Start-Process ('http://' + $h + ':' + (if($env:PORT){$env:PORT}else{'3100'}) + '/')" >nul 2>&1
       )
-      call :record_result "7. Start Studio" "PASS" "Listening on http://127.0.0.1:!PORT!/"
+      call :record_result "7. Start Studio" "PASS" "Listening on http://!BROWSER_HOST!:!PORT!/"
     ) else (
       call :record_result "7. Start Studio" "FAIL" "Health check timed out after 30s"
     )
