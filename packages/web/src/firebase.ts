@@ -19,12 +19,18 @@ import {
 
 const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
 
+const envProjectId = viteEnv.VITE_FIREBASE_PROJECT_ID?.trim() || '';
+
 export const firebaseConfig = {
   apiKey: viteEnv.VITE_FIREBASE_API_KEY?.trim() || '',
-  authDomain: viteEnv.VITE_FIREBASE_AUTH_DOMAIN?.trim() || 'extensible-plugin-based-ai.firebaseapp.com',
-  projectId: viteEnv.VITE_FIREBASE_PROJECT_ID?.trim() || 'extensible-plugin-based-ai',
-  storageBucket: viteEnv.VITE_FIREBASE_STORAGE_BUCKET?.trim() || 'extensible-plugin-based-ai.firebasestorage.app',
-  messagingSenderId: viteEnv.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '971958392844',
+  authDomain:
+    viteEnv.VITE_FIREBASE_AUTH_DOMAIN?.trim() ||
+    (envProjectId ? `${envProjectId}.firebaseapp.com` : ''),
+  projectId: envProjectId,
+  storageBucket:
+    viteEnv.VITE_FIREBASE_STORAGE_BUCKET?.trim() ||
+    (envProjectId ? `${envProjectId}.firebasestorage.app` : ''),
+  messagingSenderId: viteEnv.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
   appId: viteEnv.VITE_FIREBASE_APP_ID?.trim() || '',
   measurementId: viteEnv.VITE_FIREBASE_MEASUREMENT_ID?.trim() || '',
 } as const;

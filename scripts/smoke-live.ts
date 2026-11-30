@@ -5,12 +5,12 @@ import path from 'node:path';
 import { HarnessStore } from '../packages/store/dist/index.js';
 import { PolicyInterceptor, SecretRedactor } from '../packages/sandbox/dist/index.js';
 import { SkillManager } from '../packages/skills/dist/index.js';
+import { loadConfigFromEnv } from '../packages/server/dist/index.js';
 import {
   AgentKernel,
   EventBus,
-  GroqProvider,
   ModelRouter,
-  NimProvider,
+  OpenAICompatibleProvider,
   ProviderRateTracker,
   ToolRegistry,
   type ModelProvider,
@@ -137,18 +137,30 @@ async function runProviderSmoke(provider: ModelProvider, workspaceRoot: string):
   }
 }
 
-async function runLiveFallbackTest(nimApiKey: string, nimModel: string): Promise<void> {
+async function runLiveFallbackTest(
+  groqBaseUrl: string,
+  groqModel: string,
+  nimBaseUrl: string,
+  nimApiKey: string,
+  nimModel: string
+): Promise<void> {
   const eventBus = new EventBus();
   const events: RuntimeEvent[] = [];
   eventBus.onEvent((ev) => events.push(ev));
 
-  const badGroq = new GroqProvider({
+  const badGroq = new OpenAICompatibleProvider({
+    name: 'groq',
+    label: 'Groq',
+    baseUrl: groqBaseUrl,
     apiKey: 'gsk_invalid_forced_fallback_test_00000000',
-    model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+    defaultModel: groqModel,
   });
-  const goodNim = new NimProvider({
+  const goodNim = new OpenAICompatibleProvider({
+    name: 'nim',
+    label: 'NVIDIA NIM',
+    baseUrl: nimBaseUrl,
     apiKey: nimApiKey,
-    model: nimModel,
+    defaultModel: nimModel,
   });
 
   const router = new ModelRouter({
@@ -192,8 +204,11 @@ async function runLiveFallbackTest(nimApiKey: string, nimModel: string): Promise
 }
 
 async function main(): Promise<void> {
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  const nimKey = process.env.NVIDIA_API_KEY?.trim();
+  const config = loadConfigFromEnv(process.env);
+  const groqEntry = config.providers.find((p) => p.id === 'groq');
+  const nimEntry = config.providers.find((p) => p.id === 'nim');
+  const groqKey = groqEntry?.apiKey?.trim();
+  const nimKey = nimEntry?.apiKey?.trim();
 
   if (!groqKey && !nimKey) {
     console.error('Set GROQ_API_KEY and/or NVIDIA_API_KEY in .env to run live smoke tests.');
@@ -207,18 +222,24 @@ async function main(): Promise<void> {
   try {
     const reports: ProviderSmokeReport[] = [];
 
-    if (groqKey) {
-      const groq = new GroqProvider({
+    if (groqKey && groqEntry) {
+      const groq = new OpenAICompatibleProvider({
+        name: groqEntry.id,
+        label: groqEntry.label,
+        baseUrl: groqEntry.baseUrl,
         apiKey: groqKey,
-        model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+        defaultModel: groqEntry.models[0]!,
       });
       reports.push(await runProviderSmoke(groq, tempRoot));
     }
 
-    if (nimKey) {
-      const nim = new NimProvider({
+    if (nimKey && nimEntry) {
+      const nim = new OpenAICompatibleProvider({
+        name: nimEntry.id,
+        label: nimEntry.label,
+        baseUrl: nimEntry.baseUrl,
         apiKey: nimKey,
-        model: process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct',
+        defaultModel: nimEntry.models[0]!,
       });
       reports.push(await runProviderSmoke(nim, tempRoot));
     }
@@ -230,9 +251,15 @@ async function main(): Promise<void> {
       );
     }
 
-    if (nimKey) {
+    if (nimKey && nimEntry && groqEntry) {
       console.log('\n=== Live Router Fallback Test (bad Groq key -> NIM) ===');
-      await runLiveFallbackTest(nimKey, process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct');
+      await runLiveFallbackTest(
+        groqEntry.baseUrl,
+        groqEntry.models[0]!,
+        nimEntry.baseUrl,
+        nimKey,
+        nimEntry.models[0]!
+      );
     } else {
       console.log('\n[fallback-live] Skipped: NVIDIA_API_KEY is not set.');
     }

@@ -13,10 +13,10 @@ Automated Playwright E2E verifies the Studio against the **Firebase Auth Emulato
    - Clear `FIREBASE_AUTH_EMULATOR_HOST` and set `AUTH_DISABLED=false`, `MOCK_PROVIDER=false`.
 2. Build and start the server + Studio:
    ```powershell
-   D:\npm-global\pnpm.cmd -r build
-   $env:HOST="127.0.0.1"; D:\npm-global\pnpm.cmd --filter @agent-harness/server start
+   pnpm -r build
+   $env:HOST="127.0.0.1"; pnpm --filter @agent-harness/server start
    ```
-3. Open `http://127.0.0.1:3100/` in Chrome/Edge.
+3. Open `http://localhost:3100/` (or configured `PORT`) in Chrome/Edge.
 
 ---
 
@@ -24,7 +24,7 @@ Automated Playwright E2E verifies the Studio against the **Firebase Auth Emulato
 
 - [ ] **1. Live Firebase Google Popup Sign-In (non-emulator)**
   - Click **Sign in with Google** (ensure no emulator banner or manual token drawer is used).
-  - Complete the real Google OAuth popup against Firebase project `extensible-plugin-based-ai`.
+  - Complete the real Google OAuth popup against your configured Firebase project (`FIREBASE_PROJECT_ID`).
   - Confirm your email address, verified role badge (`user` or `admin`), and token budget appear in the left sidebar.
   - Confirm `GET /auth/me` returned HTTP `200` with `via: "firebase"` (and `Admin` tab renders only if your account holds custom claim `role: "admin"`).
 
@@ -56,6 +56,6 @@ Automated Playwright E2E verifies the Studio against the **Firebase Auth Emulato
 On Windows, E2E defaults to Microsoft Edge (`PW_CHANNEL=msedge`). To use Playwright's bundled Chromium instead:
 
 ```powershell
-D:\npm-global\pnpm.cmd --filter @agent-harness/web exec playwright install chromium
-$env:PW_CHANNEL="chromium"; D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
+pnpm --filter @agent-harness/web exec playwright install chromium
+$env:PW_CHANNEL="chromium"; firebase emulators:exec --only auth --project demo-agent-harness "pnpm --filter @agent-harness/web test:e2e"
 ```

@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { createGoogleAuthProvider, firebaseConfig, hasFirebaseWebConfig, initFirebaseAnalytics } from './firebase.js';
 
 describe('Web Studio Firebase Google Auth Config', () => {
-  it('exposes project identity without hardcoding public or secret keys in source', () => {
-    expect(firebaseConfig.projectId).toBe('extensible-plugin-based-ai');
-    expect(firebaseConfig.authDomain).toBe('extensible-plugin-based-ai.firebaseapp.com');
+  it('reads project identity from env without hardcoding public or secret keys in source', () => {
+    expect(typeof firebaseConfig.projectId).toBe('string');
+    expect(typeof firebaseConfig.authDomain).toBe('string');
     expect(typeof hasFirebaseWebConfig()).toBe('boolean');
   });
 

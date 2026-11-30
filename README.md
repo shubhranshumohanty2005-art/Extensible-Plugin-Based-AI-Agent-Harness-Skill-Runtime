@@ -81,10 +81,11 @@ scripts/
 On Windows, double-click **`run.bat`** or invoke it from Command Prompt / PowerShell (works from any working directory; auto-detects `pnpm`, creates `.env` if missing, installs dependencies and builds only when needed, and enforces `HOST=127.0.0.1` for local Studio/Dev modes):
 
 ```powershell
-# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker, A=Run All)
+# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker, S=Setup, A=Run All)
 .\run.bat
 
 # Non-interactive modes
+.\run.bat setup           # interactive .env wizard, workspace setup & provider check
 .\run.bat all             # run all stages and leave Studio running
 .\run.bat all --no-start  # run all verification stages without starting Studio
 .\run.bat start
@@ -101,11 +102,27 @@ pnpm -r build
 pnpm -r test
 ```
 
-### 2. Configure Environment
+### 2. Configure Environment & `harness.config.json`
+
+Use the interactive setup wizard (writes `.env`, validates Groq/NIM `/models`, checks Firebase auth):
+
+```powershell
+.\run.bat setup
+```
+
+Or copy `.env.example`:
 
 ```bash
 cp .env.example .env
 ```
+
+**Configuration Precedence** (lowest -> highest, validated via Zod in [`harness.config.ts`](./harness.config.ts)):
+1. **Schema defaults** (`HarnessConfigSchema`)
+2. **Environment variables / `.env`** (`PORT`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `HARNESS_PROVIDERS_JSON`, `HARNESS_ALLOWED_PARENTS`, etc.)
+3. **Config JSON file** (`./harness.config.json`, `HARNESS_CONFIG_PATH`, or untracked `./harness.config.local.json`)
+4. **Runtime DB overrides** (`runtime_settings` persisted via **Admin -> Settings & Registry** / `PATCH /admin/settings`)
+
+To run against your own project folder outside `./workspaces` and `./samples`, add its parent folder to `HARNESS_ALLOWED_PARENTS` (comma-separated) or `workspace.allowedParents` in `harness.config.local.json`, then choose **Custom folder path** when creating a session in the Studio (or use **Sample project** / **Empty workspace**).
 
 > **Credential Rotation Warning:** Local `.env` files are gitignored and must never be committed. If your repository archive or local `.env` was ever shared, **rotate your `GROQ_API_KEY`, `NVIDIA_API_KEY`, Firebase service account key, and `VITE_FIREBASE_API_KEY` immediately** following [`SECURITY.md`](./SECURITY.md). Also populate `VITE_FIREBASE_API_KEY` and `VITE_FIREBASE_APP_ID` in `.env` for live Firebase Google Sign-In in the Studio.
 
@@ -154,16 +171,16 @@ Set both `GROQ_API_KEY` and `NVIDIA_API_KEY` in `.env`:
 
 Follow these exact Firebase Console steps to enable real Google Sign-In instead of local dev bypass:
 
-1. Open the [Firebase Console](https://console.firebase.google.com/) and select (or create) your project (`extensible-plugin-based-ai` on the free Spark plan).
+1. Open the [Firebase Console](https://console.firebase.google.com/) and select (or create) your project on the free Spark plan.
 2. **Enable Google Provider**: Go to **Build → Authentication → Sign-in method → Add new provider → Google**, toggle **Enable**, select your Project support email, and click **Save**.
-3. **Allow Localhost & Loopback Domains**: Go to **Build → Authentication → Settings → Authorized domains → Add domain** and confirm both `localhost` and `127.0.0.1` are listed (required for Chrome/Edge popups on `http://127.0.0.1:3100/`).
+3. **Allow Localhost & Loopback Domains**: Go to **Build → Authentication → Settings → Authorized domains → Add domain** and confirm both `localhost` and `127.0.0.1` are listed (required for Chrome/Edge popups on `http://localhost:3100/`).
 4. **Web SDK Keys (`VITE_FIREBASE_*`)**: Open **Project Settings (gear icon) → General → Your apps → Web app (`</>`)**, copy `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, and `appId` into `.env` as `VITE_FIREBASE_*` variables, and set `AUTH_DISABLED=false` (with `STUDIO_REQUIRE_LANDING=true`).
 5. **Admin Service Account (`GOOGLE_APPLICATION_CREDENTIALS`)**: Open **Project Settings → Service accounts → Generate new private key**, save the downloaded JSON file **outside** the repository (e.g., `C:\Users\<you>\.secrets\firebase-admin.json`), and set `GOOGLE_APPLICATION_CREDENTIALS` and `FIREBASE_PROJECT_ID` in `.env`.
 6. **Bootstrap Admin**: Set `BOOTSTRAP_ADMIN_EMAIL=you@yourdomain.com` in `.env` so your first verified Google sign-in receives the `admin` role automatically.
 7. **Validate Configuration**:
    ```powershell
-   D:\npm-global\pnpm.cmd check:auth
-   D:\npm-global\pnpm.cmd -r build
+   pnpm check:auth
+   pnpm -r build
    .\run.bat start
    ```
 
@@ -293,7 +310,7 @@ The web studio (`packages/web`) renders an interactive 4-pane IDE served directl
 ## Deployment Notes
 
 ### Web Studio Bundle (`packages/web/dist`)
-- **Firebase Hosting / Cloudflare Pages**: Build via `D:\npm-global\pnpm.cmd --filter @agent-harness/web build` and deploy `packages/web/dist`. Set `CORS_ORIGINS` on the API server to your hosting origin.
+- **Firebase Hosting / Cloudflare Pages**: Build via `pnpm --filter @agent-harness/web build` and deploy `packages/web/dist`. Set `CORS_ORIGINS` on the API server to your hosting origin.
 - **Bundled with Fastify**: Fastify automatically serves `packages/web/dist` on `/` and `/assets/*` with dynamic same-origin CORS support.
 
 ### API Server (`Dockerfile` & `docker-compose.yml`)
@@ -309,49 +326,50 @@ Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data
 
 ---
 
-## Windows Commands Reference (`run.bat` / `D:\npm-global\pnpm.cmd`)
+## Windows Commands Reference (`run.bat` / `pnpm`)
 
 ```powershell
 # Menu-driven launcher or non-interactive CLI modes
 .\run.bat
+.\run.bat setup           # interactive .env wizard + provider /models check
 .\run.bat all             # run setup, checks, demo, smoke, E2E, docker build, and start Studio
 .\run.bat all --no-start  # run all stages above and skip starting Studio
 .\run.bat check           # build, typecheck, lint, test, secret-scan
-.\run.bat start           # start built Studio on http://127.0.0.1:3100/
+.\run.bat start           # start built Studio on http://localhost:<PORT>/
 .\run.bat dev             # launch server + Vite dev UI in two windows
 .\run.bat demo            # run CLI security-audit demo
 
 # Install, build, typecheck, lint, and unit/RTL tests
-D:\npm-global\pnpm.cmd install
-D:\npm-global\pnpm.cmd -r build
-D:\npm-global\pnpm.cmd -r typecheck
-D:\npm-global\pnpm.cmd run lint
-D:\npm-global\pnpm.cmd -r test
+pnpm install
+pnpm -r build
+pnpm -r typecheck
+pnpm run lint
+pnpm -r test
 
 # Playwright E2E against Firebase Auth Emulator (defaults to msedge on Windows, chromium elsewhere)
-D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
+firebase emulators:exec --only auth --project demo-agent-harness "pnpm --filter @agent-harness/web test:e2e"
 # Optional: use bundled Playwright Chromium (requires `pnpm --filter @agent-harness/web exec playwright install chromium`)
-$env:PW_CHANNEL="chromium"; D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
+$env:PW_CHANNEL="chromium"; firebase emulators:exec --only auth --project demo-agent-harness "pnpm --filter @agent-harness/web test:e2e"
 
 # Pre-commit hook, secret scanner & Firebase auth checker
 git config core.hooksPath .githooks
-D:\npm-global\pnpm.cmd run secret-scan
-D:\npm-global\pnpm.cmd check:auth
+pnpm run secret-scan
+pnpm check:auth
 
 # Live cloud LLM verification (Groq + NIM + router fallback)
-D:\npm-global\pnpm.cmd smoke:live
+pnpm smoke:live
 
 # Firebase Auth Emulator + API key + CLI demo smoke test
-D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd smoke:emulator"
+firebase emulators:exec --only auth --project demo-agent-harness "pnpm smoke:emulator"
 
 # Real Docker container sandbox tests (requires Docker Desktop)
-D:\npm-global\pnpm.cmd --filter @agent-harness/sandbox test
-D:\npm-global\pnpm.cmd --filter @agent-harness/server test
+pnpm --filter @agent-harness/sandbox test
+pnpm --filter @agent-harness/server test
 
 # End-to-end CLI demo & local server + Studio dev
-D:\npm-global\pnpm.cmd demo
-$env:HOST="127.0.0.1"; D:\npm-global\pnpm.cmd --filter @agent-harness/server start
-D:\npm-global\pnpm.cmd dev:web
+pnpm demo
+$env:HOST="127.0.0.1"; pnpm --filter @agent-harness/server start
+pnpm dev:web
 ```
 
 ---

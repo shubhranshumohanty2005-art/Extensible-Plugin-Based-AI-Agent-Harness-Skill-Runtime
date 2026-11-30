@@ -92,4 +92,4 @@ jobs:
       - name: Install Firebase CLI and run Playwright Studio E2E under Auth Emulator
         run: |
           npm install -g firebase-tools
-          firebase emulators:exec --only auth --project extensible-plugin-based-ai "pnpm --filter @agent-harness/web test:e2e"
+          firebase emulators:exec --only auth --project "${{ vars.FIREBASE_PROJECT_ID || 'demo-agent-harness' }}" "pnpm --filter @agent-harness/web test:e2e"

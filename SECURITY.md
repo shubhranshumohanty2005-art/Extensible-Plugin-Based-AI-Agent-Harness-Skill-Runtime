@@ -35,7 +35,7 @@ If a developer workstation's `.env`, terminal transcript, or any credential file
 3. Revoke the old key.
 
 ### 3. Firebase Admin Service Account (`FIREBASE_PRIVATE_KEY` / JSON)
-1. Open **Google Cloud Console → IAM & Admin → Service Accounts** for project `extensible-plugin-based-ai`.
+1. Open **Google Cloud Console → IAM & Admin → Service Accounts** for your Firebase project (`FIREBASE_PROJECT_ID`).
 2. Select the Firebase Admin SDK service account (`firebase-adminsdk-...`).
 3. Under **Keys**, create a new JSON private key, deploy the new credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`), and **delete the old key ID**.
 
@@ -62,5 +62,5 @@ git config core.hooksPath .githooks
 Run a full working-tree scan at any time (`file:line` output only; never prints secret values):
 
 ```powershell
-D:\npm-global\pnpm.cmd run secret-scan
+pnpm run secret-scan
 ```

@@ -6,13 +6,13 @@ Thank you for contributing to the **Extensible Plugin-Based AI Agent Harness & S
 
 ```powershell
 # Install dependencies (outside sandbox on Windows)
-D:\npm-global\pnpm.cmd install
+pnpm install
 
 # Build all workspace packages
-D:\npm-global\pnpm.cmd -r build
+pnpm -r build
 
 # Run unit & integration tests
-D:\npm-global\pnpm.cmd -r test
+pnpm -r test
 ```
 
 ## Coding Standards
@@ -81,7 +81,7 @@ Skills live in `skills/<skill-name>/SKILL.md` and use progressive on-demand load
 
 ## Pull Request Checklist
 
-- [ ] `D:\npm-global\pnpm.cmd -r build` passes cleanly
-- [ ] `D:\npm-global\pnpm.cmd -r test` passes with no relaxed assertions
+- [ ] `pnpm -r build` passes cleanly
+- [ ] `pnpm -r test` passes with no relaxed assertions
 - [ ] New API routes validate inputs with Zod and enforce ownership/RBAC + audit logging
 - [ ] No secrets or local artifacts (`data/`, `.env`, caches) staged

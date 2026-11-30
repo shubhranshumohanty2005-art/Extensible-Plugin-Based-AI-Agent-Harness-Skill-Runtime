@@ -61,7 +61,7 @@ async function refreshEmulatorToken(emulatorHost: string, refreshToken: string):
 async function main(): Promise<void> {
   const emulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST?.trim() || '127.0.0.1:9099';
   process.env.FIREBASE_AUTH_EMULATOR_HOST = emulatorHost;
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || 'extensible-plugin-based-ai';
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || 'demo-agent-harness';
   process.env.FIREBASE_PROJECT_ID = projectId;
 
   // Probe emulator reachability first

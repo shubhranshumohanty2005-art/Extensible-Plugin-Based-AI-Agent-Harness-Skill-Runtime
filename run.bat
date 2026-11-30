@@ -42,7 +42,7 @@ if defined MENU_MSG (
   echo.
   set "MENU_MSG="
 )
-echo   [1] Start the Studio (API + built web bundle at http://127.0.0.1:3100/)
+echo   [1] Start the Studio (API + built web bundle on http://127.0.0.1:!STUDIO_PORT!/)
 echo   [2] Dev mode (API server + Vite dev frontend in two windows)
 echo   [3] CLI demo (pnpm demo)
 echo   [4] Run all checks (build, typecheck, lint, test, secret-scan)
@@ -50,17 +50,18 @@ echo   [5] Live provider smoke test (pnpm smoke:live)
 echo   [6] Firebase Auth Emulator smoke + Playwright E2E
 echo   [7] Docker build and run (docker build + docker compose up)
 echo   [8] Exit
+echo   [S] Setup wizard (.env keys, workspace folders, provider check)
 echo   [A] Run everything
 echo.
 set "CHOICE="
-set /p "CHOICE=Select an option [1-8, A]: "
+set /p "CHOICE=Select an option [1-8, S, A]: "
 
 if not defined CHOICE (
   if "!IS_TTY!"=="0" (
     popd >nul 2>&1
     exit /b 0
   )
-  set "MENU_MSG=Invalid option. Please select 1-8 or A."
+  set "MENU_MSG=Invalid option. Please select 1-8, S, or A."
   goto :menu_loop
 )
 
@@ -89,12 +90,15 @@ if "!CHOICE!"=="1" (
 ) else if "!CHOICE!"=="8" (
   popd >nul 2>&1
   exit /b 0
+) else if /I "!CHOICE!"=="S" (
+  call :mode_setup
+  set "LAST_EXIT=!ERRORLEVEL!"
 ) else if /I "!CHOICE!"=="A" (
   call :mode_all
   set "LAST_EXIT=!ERRORLEVEL!"
 ) else (
-  echo Invalid option: "!CHOICE!". Please choose 1-8 or A.
-  set "MENU_MSG=Invalid option. Please choose 1-8 or A."
+  echo Invalid option: "!CHOICE!". Please choose 1-8, S, or A.
+  set "MENU_MSG=Invalid option. Please choose 1-8, S, or A."
   goto :menu_loop
 )
 
@@ -152,12 +156,17 @@ if /I "!CMD!"=="docker" (
   set "CMD_EXIT=!ERRORLEVEL!"
   exit /b !CMD_EXIT!
 )
+if /I "!CMD!"=="setup" (
+  call :mode_setup
+  set "CMD_EXIT=!ERRORLEVEL!"
+  exit /b !CMD_EXIT!
+)
 if /I "!CMD!"=="all" (
   call :mode_all "!SUB_ARG!"
   set "CMD_EXIT=!ERRORLEVEL!"
   exit /b !CMD_EXIT!
 )
-echo [ERROR] Unknown command "!CMD!". Supported: start, dev, demo, check, smoke, e2e, docker, all
+echo [ERROR] Unknown command "!CMD!". Supported: start, dev, demo, check, smoke, e2e, docker, setup, all
 exit /b 2
 
 :check_prerequisites
@@ -191,6 +200,7 @@ if not exist ".env" (
   )
 )
 
+call :load_env_defaults
 set "DOCKER_AVAILABLE=0"
 docker info >nul 2>&1
 if errorlevel 1 (
@@ -201,18 +211,36 @@ if errorlevel 1 (
 )
 exit /b 0
 
+:load_env_defaults
+set "STUDIO_PORT=3100"
+set "VITE_DEV_PORT=5173"
+set "ENV_FIREBASE_PROJECT_ID="
+if exist ".env" (
+  for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
+    if /I "%%A"=="PORT" if not "%%B"=="" set "STUDIO_PORT=%%B"
+    if /I "%%A"=="VITE_PORT" if not "%%B"=="" set "VITE_DEV_PORT=%%B"
+    if /I "%%A"=="FIREBASE_PROJECT_ID" if not "%%B"=="" set "ENV_FIREBASE_PROJECT_ID=%%B"
+  )
+)
+if not "%PORT%"=="" set "STUDIO_PORT=%PORT%"
+if not "%VITE_PORT%"=="" set "VITE_DEV_PORT=%VITE_PORT%"
+if not "%FIREBASE_PROJECT_ID%"=="" set "ENV_FIREBASE_PROJECT_ID=%FIREBASE_PROJECT_ID%"
+exit /b 0
+
 :resolve_pnpm
 set "PNPM_BIN="
 set "PNPM_IS_NPX=0"
 set "PNPM_DISPLAY="
 
-if exist "D:\npm-global\pnpm.cmd" (
-  call "D:\npm-global\pnpm.cmd" --version >nul 2>&1
-  if not errorlevel 1 (
-    set "PNPM_BIN=D:\npm-global\pnpm.cmd"
-    set "PNPM_DISPLAY=D:\npm-global\pnpm.cmd"
-    echo [pnpm] Using !PNPM_DISPLAY!
-    exit /b 0
+if defined HARNESS_PNPM (
+  if exist "%HARNESS_PNPM%" (
+    call "%HARNESS_PNPM%" --version >nul 2>&1
+    if not errorlevel 1 (
+      set "PNPM_BIN=%HARNESS_PNPM%"
+      set "PNPM_DISPLAY=%HARNESS_PNPM%"
+      echo [pnpm] Using !PNPM_DISPLAY!
+      exit /b 0
+    )
   )
 )
 
@@ -236,6 +264,31 @@ for /f "delims=" %%P in ('where pnpm 2^>nul') do (
     )
   )
 )
+
+if not defined PNPM_BIN (
+  if defined APPDATA (
+    if exist "%APPDATA%\npm\pnpm.cmd" (
+      call "%APPDATA%\npm\pnpm.cmd" --version >nul 2>&1
+      if not errorlevel 1 (
+        set "PNPM_BIN=%APPDATA%\npm\pnpm.cmd"
+        set "PNPM_DISPLAY=%APPDATA%\npm\pnpm.cmd"
+      )
+    )
+  )
+)
+
+if not defined PNPM_BIN (
+  for /f "delims=" %%G in ('npm prefix -g 2^>nul') do (
+    if not defined PNPM_BIN if exist "%%G\pnpm.cmd" (
+      call "%%G\pnpm.cmd" --version >nul 2>&1
+      if not errorlevel 1 (
+        set "PNPM_BIN=%%G\pnpm.cmd"
+        set "PNPM_DISPLAY=%%G\pnpm.cmd"
+      )
+    )
+  )
+)
+
 if defined PNPM_BIN (
   echo [pnpm] Using !PNPM_DISPLAY!
   exit /b 0
@@ -249,7 +302,7 @@ if not errorlevel 1 (
   exit /b 0
 )
 
-echo [ERROR] Could not locate pnpm or npx on PATH. Install pnpm ^(`npm install -g pnpm`^) and retry.
+echo [ERROR] Could not locate pnpm or npx on PATH. Install pnpm ^(`npm install -g pnpm`^) or set HARNESS_PNPM.
 exit /b 1
 
 :run_pnpm
@@ -281,8 +334,9 @@ call :run_pnpm -r build
 exit /b !ERRORLEVEL!
 
 :configure_loopback_env
+call :load_env_defaults
 set "HOST=127.0.0.1"
-if "%PORT%"=="" set "PORT=3100"
+if "%PORT%"=="" set "PORT=!STUDIO_PORT!"
 set "LOCAL_AUTH_MODE=real"
 
 node -e "const fs=require('fs'); const env={}; if(fs.existsSync('.env')){ for(const line of fs.readFileSync('.env','utf8').split(/\r?\n/)){ const m=line.match(/^([A-Z0-9_]+)=(.*)$/); if(m) env[m[1]]=m[2].trim(); } } const merged={...env, ...process.env}; const hasAdmin=Boolean(merged.GOOGLE_APPLICATION_CREDENTIALS || (merged.FIREBASE_PROJECT_ID && merged.FIREBASE_CLIENT_EMAIL && merged.FIREBASE_PRIVATE_KEY) || merged.FIREBASE_AUTH_EMULATOR_HOST); if(merged.AUTH_DISABLED==='true' || merged.HARNESS_DEV_BYPASS==='1'){ process.exit(2); } process.exit(hasAdmin?0:1);" >nul 2>&1
@@ -383,7 +437,7 @@ call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :configure_loopback_env
 if errorlevel 1 exit /b !ERRORLEVEL!
-echo [dev] Launching API server ^(127.0.0.1:3100^) and Vite dev server ^(http://localhost:5173^)...
+echo [dev] Launching API server ^(127.0.0.1:!PORT!^) and Vite dev server ^(http://localhost:!VITE_DEV_PORT!^)...
 set "HARNESS_PNPM=!PNPM_BIN!"
 set "HARNESS_PNPM_NPX=!PNPM_IS_NPX!"
 if "!PNPM_IS_NPX!"=="1" (
@@ -431,14 +485,28 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 call :run_pnpm smoke:live
 exit /b !ERRORLEVEL!
 
+:mode_setup
+node "scripts\setup-wizard.mjs"
+exit /b !ERRORLEVEL!
+
 :find_firebase_cli
 set "FIREBASE_BIN="
-if exist "D:\npm-global\firebase.cmd" (
-  set "FIREBASE_BIN=D:\npm-global\firebase.cmd"
-  exit /b 0
+if defined HARNESS_FIREBASE (
+  if exist "%HARNESS_FIREBASE%" (
+    set "FIREBASE_BIN=%HARNESS_FIREBASE%"
+    exit /b 0
+  )
 )
 for /f "delims=" %%F in ('where firebase 2^>nul') do (
   if not defined FIREBASE_BIN set "FIREBASE_BIN=%%F"
+)
+if not defined FIREBASE_BIN (
+  if defined APPDATA if exist "%APPDATA%\npm\firebase.cmd" set "FIREBASE_BIN=%APPDATA%\npm\firebase.cmd"
+)
+if not defined FIREBASE_BIN (
+  for /f "delims=" %%G in ('npm prefix -g 2^>nul') do (
+    if not defined FIREBASE_BIN if exist "%%G\firebase.cmd" set "FIREBASE_BIN=%%G\firebase.cmd"
+  )
 )
 if not defined FIREBASE_BIN exit /b 1
 exit /b 0
@@ -450,12 +518,15 @@ call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :find_firebase_cli
 if errorlevel 1 (
-  echo [ERROR] Firebase CLI ^(`firebase`^) not found. Install via `npm install -g firebase-tools`.
+  echo [ERROR] Firebase CLI ^(`firebase`^) not found. Install via `npm install -g firebase-tools` or set HARNESS_FIREBASE.
   exit /b 1
 )
+call :load_env_defaults
+set "E2E_PROJECT=!ENV_FIREBASE_PROJECT_ID!"
+if "!E2E_PROJECT!"=="" set "E2E_PROJECT=demo-agent-harness"
 set "HARNESS_PNPM=!PNPM_BIN!"
 set "HARNESS_PNPM_NPX=!PNPM_IS_NPX!"
-call "!FIREBASE_BIN!" emulators:exec --only auth --project extensible-plugin-based-ai "cmd /c scripts\e2e-exec.cmd"
+call "!FIREBASE_BIN!" emulators:exec --only auth --project !E2E_PROJECT! "cmd /c scripts\e2e-exec.cmd"
 exit /b !ERRORLEVEL!
 
 :mode_docker
@@ -572,7 +643,11 @@ if errorlevel 1 (
 
 echo.
 echo --- Stage 5: Emulator + Playwright E2E ---
-java -version >nul 2>&1
+if defined HARNESS_JAVA (
+  "%HARNESS_JAVA%" -version >nul 2>&1
+) else (
+  java -version >nul 2>&1
+)
 if errorlevel 1 (
   echo [SKIPPED] Emulator + E2E: Java is missing from PATH.
   call :record_result "5. Emulator + E2E" "SKIPPED" "Java runtime missing"
