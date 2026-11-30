@@ -757,7 +757,7 @@ export const ImportSessionSchema = z.object({
         id: z.string().min(1),
         parentId: z.string().nullable(),
         type: z.enum(['user', 'model', 'tool_call', 'tool_result', 'system', 'snapshot']),
-        payload: z.record(z.unknown()),
+        payload: z.record(z.string(), z.unknown()),
         provider: z.string().nullable().optional(),
         model: z.string().nullable().optional(),
         tokensIn: z.number().int().min(0).optional(),

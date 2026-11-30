@@ -21,7 +21,7 @@
     "@agent-harness/skills": "workspace:*",
     "@agent-harness/store": "workspace:*",
     "chokidar": "^4.0.3",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

@@ -1,6 +1,10 @@
 packages:
   - 'packages/*'
 
+overrides:
+  "@grpc/grpc-js": "^1.14.7"
+  "uuid": "^11.1.1"
+
 allowBuilds:
   better-sqlite3: true
   esbuild: true
