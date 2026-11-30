@@ -476,6 +476,9 @@ call :run_pnpm -r test
 if errorlevel 1 exit /b !ERRORLEVEL!
 echo [check] Running secret-scan...
 call :run_pnpm run secret-scan
+if errorlevel 1 exit /b !ERRORLEVEL!
+echo [check] Running production dependency audit...
+call :run_pnpm audit --prod --audit-level=high
 exit /b !ERRORLEVEL!
 
 :mode_smoke
