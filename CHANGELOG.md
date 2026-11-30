@@ -2,6 +2,32 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.0] - 2026-11-30
+
+### Configuration Architecture, Workspace Isolation & Live Reliability Hardening
+
+### Added
+- **Unified Zod Configuration & 4-Tier Precedence (`harness.config.ts`, `packages/server`)**:
+  - Added single Zod-validated `HarnessConfigSchema` with fail-fast `ConfigValidationError` (never exposing secret values), merging schema defaults -> env/`.env` -> optional `harness.config.json` / `harness.config.local.json` -> SQLite `runtime_settings`.
+  - Generalized provider registry supporting custom OpenAI-compatible endpoints (`HARNESS_PROVIDERS_JSON` / JSON `providers[]`), startup `/models` discovery with automatic 404 fallback + `provider.model_fallback` auditing, `POST /providers/refresh`, masked `GET /config`, and audited `PATCH /admin/settings`.
+- **Per-Session Workspaces & `${workspace}` Sandbox Policies (`packages/server`, `packages/sandbox`, `plugins/`, `packages/web`)**:
+  - Sessions now isolate runs under `./workspaces/<sessionId>` (with `workspaceMode: "sample" | "empty" | "path"` and `samples/vulnerable-app` bundled cleanly), never defaulting to the harness repository root.
+  - Enforced `workspace.allowedParents` (`HARNESS_ALLOWED_PARENTS` / `WORKSPACE_ALLOWED_PARENTS`), symlink/traversal checks, `${workspace}` manifest glob expansion across `fs-tools`, `git-auditor`, and `test-runner-plugin`, read-only `GET /sessions/:id/files` + `/files/read`, and Studio workspace picker + **Open files** preview panel.
+- **Agent Kernel Reliability & Studio Controls (`packages/core`, `plugins/fs-tools`, `packages/web`)**:
+  - Added loop detection (`loopIdenticalThreshold`, `loopNoNewInfoSteps` -> `loop_detected` event + forced toolless summary), tool output truncation (`maxToolOutputChars`), capped directory listings (`maxDirEntries`), history compaction (`historyCompactAfterMessages`), 80% token budget wrap-up warning (`budget_update`) + graceful partial result on exceeded budget, virtual `finish` tool, unified diff previews on `write_file` approvals, `STALLED` inactivity detection (`stallTimeoutMs`), and `POST /sessions/:id/runs/:runId/cancel` wired to Studio's **Stop** button (recording `system` cancellation nodes in the DAG).
+  - Added `search_files` and line-ranged `read_file` (`startLine` / `endLine`) to `plugins/fs-tools`.
+- **Portable Launcher & Setup Wizard (`run.bat`, `scripts/setup-wizard.mjs`)**:
+  - Removed hardcoded developer binary paths, Firebase project IDs, and fixed ports across `run.bat`, Vite config, CI, scripts, and docs; added interactive `.\run.bat setup` `.env` & provider connectivity wizard.
+- **Live & Automated Verification (`docs/live-runs/*.md`, `packages/server/src/config-workspace.test.ts`, `packages/web/e2e/studio.spec.ts`)**:
+  - Verified live Groq (`openai/gpt-oss-20b`) + NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`) multi-step SQL audits, `notes/summary.md` approval diff, loop detection forced summary, Stop cancellation, and key-blanked provider fallback, plus `pnpm` TPM rate-limit recovery (`retry-after` parsing) and 4-test Playwright Studio E2E suite.
+
+### Fixed
+- Cleared stale `setStatusMsg(null)` wipe after `PATCH /admin/settings` reload in `AdminPanel.tsx`.
+- Fixed Firebase emulator web SDK initialization when `.env` contains real web SDK keys (`packages/web/src/firebase.ts`) so emulator tokens always match the configured server `projectId`.
+- Added retry nudge for empty toolless LLM responses and ensured `CANCELLED` runs record `system` DAG nodes across all abort paths.
+
+---
+
 ## [1.0.0] - 2026-11-30
 
 ### Phase 4 — React Flow DAG Studio, Portability, Security Hardening & Release Automation

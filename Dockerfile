@@ -19,6 +19,7 @@ RUN pnpm install --frozen-lockfile
 COPY packages packages
 COPY plugins plugins
 COPY skills skills
+COPY samples samples
 COPY docs/screenshots/studio-dag.png docs/screenshots/studio-dag.png
 COPY harness.config.ts ./
 
@@ -39,9 +40,10 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/plugins ./plugins
 COPY --from=build /app/skills ./skills
+COPY --from=build /app/samples ./samples
 COPY --from=build /app/harness.config.ts ./
 
-RUN mkdir -p /app/data && chown -R node:node /app
+RUN mkdir -p /app/data /app/workspaces && chown -R node:node /app
 USER node
 
 VOLUME ["/app/data"]
