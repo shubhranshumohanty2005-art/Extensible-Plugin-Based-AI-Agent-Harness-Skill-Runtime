@@ -76,31 +76,32 @@ scripts/
 
 ## Quickstart
 
-### 1. Windows One-Click Launcher (`run.bat`) or Manual Install
+### 1. Clone, Install, and Verify (Cross-Platform)
 
-On Windows, double-click **`run.bat`** or invoke it from Command Prompt / PowerShell (works from any working directory; auto-detects `pnpm`, creates `.env` if missing, installs dependencies and builds only when needed, and enforces `HOST=127.0.0.1` for local Studio/Dev modes):
+Requires **Node.js 20+**, **pnpm 12+**, and optionally **Docker Desktop / Docker Engine** (for hardened container tests and sandboxing):
 
-```powershell
-# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker, S=Setup, A=Run All)
-.\run.bat
+```bash
+git clone <your-repo-url> agent-harness
+cd agent-harness
 
-# Non-interactive modes
-.\run.bat setup           # interactive .env wizard, workspace setup & provider check
-.\run.bat all             # run all stages and leave Studio running
-.\run.bat all --no-start  # run all verification stages without starting Studio
-.\run.bat start
-.\run.bat dev
-.\run.bat demo
-.\run.bat check
+# Windows launcher (PowerShell / CMD) or POSIX launcher (Linux / macOS / Git Bash)
+.\run.bat check        # Windows
+./run.sh check         # Linux / macOS / Git Bash
 ```
 
-Or run workspace commands manually:
+Or run the workspace checks manually:
 
 ```bash
 pnpm install
 pnpm -r build
+pnpm -r typecheck
+pnpm run lint
 pnpm -r test
+pnpm run secret-scan
+pnpm audit --prod --audit-level=high
 ```
+
+For an interactive menu launcher (`1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker, S=Setup`), run `.\run.bat` (Windows) or `./run.sh` (Linux / macOS). Both launchers auto-detect `pnpm`, copy `.env.example` to `.env` if missing, and export `REQUIRE_DOCKER=1` during `check` when Docker Engine is reachable.
 
 ### 2. Configure Environment & `harness.config.json`
 
@@ -181,7 +182,7 @@ Follow these exact Firebase Console steps to enable real Google Sign-In instead 
 2. **Enable Google Provider**: Go to **Build → Authentication → Sign-in method → Add new provider → Google**, toggle **Enable**, select your Project support email, and click **Save**.
 3. **Allow Localhost & Loopback Domains**: Go to **Build → Authentication → Settings → Authorized domains → Add domain** and confirm both `localhost` and `127.0.0.1` are listed (required for Chrome/Edge popups on `http://localhost:3100/`).
 4. **Web SDK Keys (`VITE_FIREBASE_*`)**: Open **Project Settings (gear icon) → General → Your apps → Web app (`</>`)**, copy `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, and `appId` into `.env` as `VITE_FIREBASE_*` variables, and set `AUTH_DISABLED=false` (with `STUDIO_REQUIRE_LANDING=true`).
-5. **Admin Service Account (`GOOGLE_APPLICATION_CREDENTIALS`)**: Open **Project Settings → Service accounts → Generate new private key**, save the downloaded JSON file **outside** the repository (e.g., `C:\Users\<you>\.secrets\firebase-admin.json`), and set `GOOGLE_APPLICATION_CREDENTIALS` and `FIREBASE_PROJECT_ID` in `.env`.
+5. **Admin Service Account (`GOOGLE_APPLICATION_CREDENTIALS`)**: Open **Project Settings → Service accounts → Generate new private key**, save the downloaded JSON file **outside** the repository (e.g., `~/.secrets/firebase-admin.json` on POSIX or `%USERPROFILE%\.secrets\firebase-admin.json` on Windows), and set `GOOGLE_APPLICATION_CREDENTIALS` and `FIREBASE_PROJECT_ID` in `.env`.
 6. **Bootstrap Admin**: Set `BOOTSTRAP_ADMIN_EMAIL=you@yourdomain.com` in `.env` so your first verified Google sign-in receives the `admin` role automatically.
 7. **Validate Configuration**:
    ```powershell
@@ -332,18 +333,25 @@ Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data
 
 ---
 
-## Windows Commands Reference (`run.bat` / `pnpm`)
+## Launcher & CLI Reference (`run.bat` / `run.sh` / `pnpm`)
+
+```bash
+# POSIX (Linux / macOS / Git Bash) or Windows (.\run.bat)
+./run.sh setup            # interactive .env wizard + provider /models check
+./run.sh check            # build, typecheck, lint, test (REQUIRE_DOCKER=1), secret-scan, prod audit
+./run.sh start            # start built Studio on http://localhost:<PORT>/
+./run.sh dev              # launch server + Vite dev UI
+./run.sh demo             # run CLI security-audit demo
+./run.sh smoke            # live Groq + NIM + router fallback smoke test
+./run.sh e2e              # Firebase Auth Emulator + Playwright Studio E2E
+./run.sh docker probe     # docker build + container health & /auth/config probe
+```
 
 ```powershell
-# Menu-driven launcher or non-interactive CLI modes
+# Windows interactive & all-stages modes
 .\run.bat
-.\run.bat setup           # interactive .env wizard + provider /models check
 .\run.bat all             # run setup, checks, demo, smoke, E2E, docker build, and start Studio
-.\run.bat all --no-start  # run all stages above and skip starting Studio
-.\run.bat check           # build, typecheck, lint, test, secret-scan
-.\run.bat start           # start built Studio on http://localhost:<PORT>/
-.\run.bat dev             # launch server + Vite dev UI in two windows
-.\run.bat demo            # run CLI security-audit demo
+.\run.bat all --no-start  # run all verification stages without starting Studio
 
 # Install, build, typecheck, lint, and unit/RTL tests
 pnpm install
@@ -380,9 +388,9 @@ pnpm dev:web
 
 ---
 
-## Changelog & Manual QA
+## Changelog, License & Manual QA
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the full **`v1.0.0`** release notes (Phases 1–4), [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
+See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.1.2`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
 
 1. **Updated live model defaults**: Replaced upstream `404` model IDs with `openai/gpt-oss-20b` (Groq), `nvidia/nemotron-3.5-lightning-30b-a3b` (NIM chat), and `nvidia/nemotron-3.5-embed-1b` (NIM embeddings).
 2. **Windows path-with-spaces spawning fix**: `scripts/smoke-emulator.ts` invokes `process.execPath` directly on `tsx/dist/cli.mjs` (`shell: false`).

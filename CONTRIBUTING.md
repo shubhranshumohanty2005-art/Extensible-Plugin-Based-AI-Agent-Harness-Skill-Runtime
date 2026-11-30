@@ -81,7 +81,8 @@ Skills live in `skills/<skill-name>/SKILL.md` and use progressive on-demand load
 
 ## Pull Request Checklist
 
-- [ ] `pnpm -r build` passes cleanly
+- [ ] `pnpm -r build` and `pnpm -r typecheck` pass cleanly
 - [ ] `pnpm -r test` passes with no relaxed assertions
+- [ ] `pnpm run secret-scan` and `pnpm audit --prod --audit-level=high` pass (or run `./run.sh check` / `.\run.bat check`)
 - [ ] New API routes validate inputs with Zod and enforce ownership/RBAC + audit logging
 - [ ] No secrets or local artifacts (`data/`, `.env`, caches) staged
