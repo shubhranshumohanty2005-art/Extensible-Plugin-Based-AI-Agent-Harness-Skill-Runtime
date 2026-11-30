@@ -47,6 +47,12 @@ import {
   maskHarnessConfig,
   type ServerRuntimeConfig,
 } from './config.js';
+import {
+  listWorkspaceFiles,
+  readWorkspaceFilePreview,
+  resolveSessionWorkspace,
+  WorkspaceAccessError,
+} from './workspace.js';
 
 export interface BuildServerOptions {
   config?: ServerRuntimeConfig;
@@ -596,11 +602,38 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
       const parsed = CreateSessionSchema.safeParse(request.body ?? {});
       if (!parsed.success) return validationError(reply, parsed.error);
 
+      const sessionId = randomUUID();
+      let sessionWorkspace: string;
+      try {
+        sessionWorkspace = resolveSessionWorkspace({
+          sessionId,
+          config,
+          baseDir: workspaceRoot,
+          workspaceRoot: parsed.data.workspaceRoot,
+          workspaceMode: parsed.data.workspaceMode,
+        });
+      } catch (err) {
+        if (err instanceof WorkspaceAccessError) {
+          store.appendAuditLog({
+            uid: request.actor!.uid,
+            action: 'session.workspace_denied',
+            resource: `workspace:${parsed.data.workspaceRoot ?? parsed.data.workspaceMode ?? 'default'}`,
+            ip: request.ip,
+            result: 'denied',
+            details: { reason: err.message },
+          });
+          return reply.code(err.statusCode).send({ error: err.message });
+        }
+        throw err;
+      }
+
       const session = store.createSession({
+        id: sessionId,
         ownerUid: request.actor!.uid,
-        title: parsed.data.title,
+        title: parsed.data.title ?? parsed.data.name,
         defaultProvider: parsed.data.defaultProvider,
         defaultModel: parsed.data.defaultModel,
+        workspaceRoot: sessionWorkspace,
       });
 
       store.appendAuditLog({
@@ -609,6 +642,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         resource: `session:${session.id}`,
         ip: request.ip,
         result: 'allowed',
+        details: { workspaceRoot: sessionWorkspace, mode: parsed.data.workspaceMode ?? 'default' },
       });
 
       return reply.code(201).send({ session });
@@ -634,6 +668,71 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
       const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
       if (!session) return reply.code(404).send({ error: 'Session not found' });
       return { session };
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/files',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      let sessionWs = session.workspaceRoot;
+      if (!sessionWs) {
+        sessionWs = resolveSessionWorkspace({
+          sessionId: session.id,
+          config,
+          baseDir: workspaceRoot,
+          workspaceMode: 'empty',
+        });
+        store.updateSessionWorkspace(session.id, sessionWs);
+      }
+
+      const entries = listWorkspaceFiles(sessionWs);
+      return { workspaceRoot: sessionWs, entries };
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/files/read',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const query = request.query as { path?: string };
+      const relPath = typeof query.path === 'string' ? query.path : '';
+      if (!relPath) {
+        return reply.code(400).send({ error: 'Missing required path query parameter' });
+      }
+
+      const sessionWs =
+        session.workspaceRoot ??
+        resolveSessionWorkspace({
+          sessionId: session.id,
+          config,
+          baseDir: workspaceRoot,
+          workspaceMode: 'empty',
+        });
+      if (!session.workspaceRoot) {
+        store.updateSessionWorkspace(session.id, sessionWs);
+      }
+
+      try {
+        return readWorkspaceFilePreview(sessionWs, relPath, redactor);
+      } catch (err) {
+        if (err instanceof WorkspaceAccessError) {
+          return reply.code(err.statusCode).send({ error: err.message });
+        }
+        throw err;
+      }
     }
   );
 
@@ -698,12 +797,25 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         via: request.actor!.via,
       };
 
+      const effectiveWorkspace =
+        session.workspaceRoot ??
+        resolveSessionWorkspace({
+          sessionId: session.id,
+          config,
+          baseDir: workspaceRoot,
+          workspaceMode: 'empty',
+        });
+      if (!session.workspaceRoot) {
+        store.updateSessionWorkspace(session.id, effectiveWorkspace);
+      }
+
       const executeRun = () =>
         kernel.run({
           sessionId: session.id,
           runId,
           prompt: body.data.prompt,
           actor,
+          workspaceRoot: effectiveWorkspace,
           branchLabel: body.data.branchLabel,
           parentNodeId: body.data.parentNodeId,
           preferredProvider: body.data.provider,

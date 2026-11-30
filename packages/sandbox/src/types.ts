@@ -20,6 +20,8 @@ export interface PolicyCheckRequest {
   actor: { uid: string; role: UserRole };
   permissions: PermissionManifest;
   args: Record<string, unknown>;
+  /** Per-session workspace root overriding the interceptor's default root */
+  workspaceRoot?: string;
   /** Optional explicit hints if a tool uses non-standard arg names */
   hints?: {
     readPaths?: string[];

@@ -63,12 +63,16 @@ export interface PluginContext {
   registerTool(tool: PluginToolRegistration): void;
   subscribeHook<K extends HookName>(hook: K, handler: HookHandler<K>, priority?: number): () => void;
   fs: {
-    readFile(relPath: string, actorRole?: UserRole): string;
-    writeFile(relPath: string, content: string, actorRole?: UserRole): void;
-    listDir(relPath: string, actorRole?: UserRole): Array<{ name: string; type: 'file' | 'dir' }>;
+    readFile(relPath: string, actorRole?: UserRole, workspaceRootOverride?: string): string;
+    writeFile(relPath: string, content: string, actorRole?: UserRole, workspaceRootOverride?: string): void;
+    listDir(relPath: string, actorRole?: UserRole, workspaceRootOverride?: string): Array<{ name: string; type: 'file' | 'dir' }>;
   };
   shell: {
-    run(commandLine: string, actorRole?: UserRole): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+    run(
+      commandLine: string,
+      actorRole?: UserRole,
+      workspaceRootOverride?: string
+    ): Promise<{ stdout: string; stderr: string; exitCode: number }>;
   };
 }
 
@@ -281,20 +285,20 @@ export class PluginManager {
         return this.eventBus.subscribeHook(hook, handler, { priority, pluginName });
       },
       fs: {
-        readFile: (relPath: string, actorRole: UserRole = 'user') => {
-          const check = this.policy.checkPath(relPath, 'read', permissions, actorRole);
+        readFile: (relPath: string, actorRole: UserRole = 'user', workspaceRootOverride?: string) => {
+          const check = this.policy.checkPath(relPath, 'read', permissions, actorRole, workspaceRootOverride);
           if (!check.allowed) throw new Error(check.reason);
           const content = readFileSync(check.resolvedPath, 'utf8');
           return this.redactor.redactString(content);
         },
-        writeFile: (relPath: string, content: string, actorRole: UserRole = 'user') => {
-          const check = this.policy.checkPath(relPath, 'write', permissions, actorRole);
+        writeFile: (relPath: string, content: string, actorRole: UserRole = 'user', workspaceRootOverride?: string) => {
+          const check = this.policy.checkPath(relPath, 'write', permissions, actorRole, workspaceRootOverride);
           if (!check.allowed) throw new Error(check.reason);
           mkdirSync(path.dirname(check.resolvedPath), { recursive: true });
           writeFileSync(check.resolvedPath, content, 'utf8');
         },
-        listDir: (relPath: string, actorRole: UserRole = 'user') => {
-          const check = this.policy.checkPath(relPath, 'list', permissions, actorRole);
+        listDir: (relPath: string, actorRole: UserRole = 'user', workspaceRootOverride?: string) => {
+          const check = this.policy.checkPath(relPath, 'list', permissions, actorRole, workspaceRootOverride);
           if (!check.allowed) throw new Error(check.reason);
           if (!existsSync(check.resolvedPath) || !statSync(check.resolvedPath).isDirectory()) {
             throw new Error(`Directory not found: ${relPath}`);
@@ -306,11 +310,12 @@ export class PluginManager {
         },
       },
       shell: {
-        run: async (commandLine: string, actorRole: UserRole = 'user') => {
+        run: async (commandLine: string, actorRole: UserRole = 'user', workspaceRootOverride?: string) => {
           const check = this.policy.checkShell(commandLine, permissions, actorRole);
           if (!check.allowed) throw new Error(check.reason);
+          const effectiveRoot = workspaceRootOverride ? path.resolve(workspaceRootOverride) : this.workspaceRoot;
           const res = await this.executor.executeShell(check.program, check.args, {
-            cwd: this.workspaceRoot,
+            cwd: effectiveRoot,
           });
           return {
             stdout: this.redactor.redactString(res.stdout),

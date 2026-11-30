@@ -5,7 +5,7 @@
   "tools": ["run_container_tests"],
   "hooks": [],
   "permissions": {
-    "filesystem": ["read:./**"],
+    "filesystem": ["read:${workspace}/**"],
     "network": ["deny:*"],
     "shell": ["allow:node --test,npm test,vitest"]
   }

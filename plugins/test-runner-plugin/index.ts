@@ -22,10 +22,10 @@ export function activate(ctx: PluginContext): void {
           throw new Error(`Invalid test target path: ${target}`);
         }
         // Ensure target path stays within workspace and is read-permitted
-        ctx.fs.readFile(target, execCtx.actor.role);
+        ctx.fs.readFile(target, execCtx.actor.role, execCtx.workspaceRoot);
       }
       const cmd = target ? `node --test ${target}` : 'node --test';
-      return ctx.shell.run(cmd, execCtx.actor.role);
+      return ctx.shell.run(cmd, execCtx.actor.role, execCtx.workspaceRoot);
     },
   });
 

@@ -26,6 +26,7 @@ export interface AgentRunRequest {
   runId?: string;
   prompt: string;
   actor: RunActor;
+  workspaceRoot?: string;
   branchLabel?: string;
   parentNodeId?: string | null;
   preferredProvider?: string;
@@ -96,6 +97,7 @@ export class AgentKernel {
           actor: payload.actor,
           permissions: payload.permissions,
           args: payload.args,
+          workspaceRoot: payload.workspaceRoot,
         });
 
         if (!decision.allowed) {
@@ -205,6 +207,7 @@ export class AgentKernel {
     if (!session) {
       throw new Error(`Session not found: ${sessionId}`);
     }
+    const sessionWorkspace = request.workspaceRoot ?? session.workspaceRoot ?? this.config.workspaceRoot;
 
     const usedToday = this.store.getDailyTokens(actor.uid);
     if (usedToday >= this.config.dailyTokenBudget) {
@@ -492,6 +495,7 @@ export class AgentKernel {
               riskLevel: tool.riskLevel,
               permissions: tool.permissions,
               args: parsedArgs,
+              workspaceRoot: sessionWorkspace,
               requiresApproval: tool.riskLevel === 'high',
             };
 
@@ -544,7 +548,7 @@ export class AgentKernel {
                     sessionId,
                     runId,
                     actor,
-                    workspaceRoot: this.config.workspaceRoot,
+                    workspaceRoot: sessionWorkspace,
                     signal: request.signal ?? new AbortController().signal,
                   });
                   const redactedResult = this.redactor.redact(rawResult);

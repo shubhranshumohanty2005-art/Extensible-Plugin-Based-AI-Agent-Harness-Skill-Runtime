@@ -157,6 +157,7 @@ export interface HookPayloads {
     riskLevel: ToolRiskLevel;
     permissions: PermissionManifest;
     args: Record<string, unknown>;
+    workspaceRoot?: string;
     requiresApproval: boolean;
     approvalReason?: string;
     taintedByUntrustedOutput?: boolean;

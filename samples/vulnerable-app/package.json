@@ -1,0 +1,6 @@
+{
+  "name": "vulnerable-sample-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Intentional sample project with common vulnerabilities for security auditing."
+}

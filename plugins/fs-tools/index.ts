@@ -15,7 +15,7 @@ export function activate(ctx: PluginContext): void {
     },
     execute: async (args, execCtx) => {
       const relPath = String(args.path ?? '');
-      const content = ctx.fs.readFile(relPath, execCtx.actor.role);
+      const content = ctx.fs.readFile(relPath, execCtx.actor.role, execCtx.workspaceRoot);
       return { path: relPath, content };
     },
   });
@@ -33,7 +33,7 @@ export function activate(ctx: PluginContext): void {
     },
     execute: async (args, execCtx) => {
       const relPath = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : '.';
-      const entries = ctx.fs.listDir(relPath, execCtx.actor.role);
+      const entries = ctx.fs.listDir(relPath, execCtx.actor.role, execCtx.workspaceRoot);
       return { path: relPath, entries };
     },
   });
@@ -54,7 +54,7 @@ export function activate(ctx: PluginContext): void {
     execute: async (args, execCtx) => {
       const relPath = String(args.path ?? '');
       const content = String(args.content ?? '');
-      ctx.fs.writeFile(relPath, content, execCtx.actor.role);
+      ctx.fs.writeFile(relPath, content, execCtx.actor.role, execCtx.workspaceRoot);
       return { path: relPath, bytesWritten: Buffer.byteLength(content, 'utf8') };
     },
   });

@@ -43,8 +43,34 @@ function toPosix(p: string): string {
   return p.split(path.sep).join('/').replace(/^\.\//, '');
 }
 
-function normalizeGlob(pattern: string): string {
-  return pattern.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+function normalizeGlob(pattern: string, absRoot?: string): string {
+  let normalized = pattern.trim().replace(/\\/g, '/');
+  if (normalized === '${workspace}') {
+    normalized = '**';
+  } else if (normalized.startsWith('${workspace}/')) {
+    normalized = normalized.slice('${workspace}/'.length);
+  }
+  if (absRoot) {
+    const absPosix = absRoot.split(path.sep).join('/').replace(/\/+$/, '');
+    if (normalized === absPosix) {
+      normalized = '**';
+    } else if (normalized.startsWith(`${absPosix}/`)) {
+      normalized = normalized.slice(absPosix.length + 1);
+    }
+  }
+  normalized = normalized.replace(/^\.\//, '');
+  return normalized || '**';
+}
+
+export function expandManifestPermissions(fsPermissions: string[], workspaceRoot: string): string[] {
+  const absRoot = path.resolve(workspaceRoot);
+  return fsPermissions.map((rule) => {
+    const colon = rule.indexOf(':');
+    if (colon === -1) return normalizeGlob(rule, absRoot);
+    const prefix = rule.slice(0, colon + 1);
+    const rest = normalizeGlob(rule.slice(colon + 1), absRoot);
+    return `${prefix}${rest}`;
+  });
 }
 
 function findDeepestExisting(targetPath: string): string {
@@ -123,7 +149,7 @@ export function validateFilesystemAccess(
   const requiredPrefix = operation === 'write' ? 'write:' : 'read:';
   const globs = fsPermissions
     .filter((rule) => rule.startsWith(requiredPrefix))
-    .map((rule) => normalizeGlob(rule.slice(requiredPrefix.length)));
+    .map((rule) => normalizeGlob(rule.slice(requiredPrefix.length), absRoot));
 
   if (globs.length === 0) {
     return {
@@ -395,18 +421,20 @@ export class PolicyInterceptor {
       }
     }
 
+    const effectiveRoot = request.workspaceRoot ? path.resolve(request.workspaceRoot) : this.workspaceRoot;
+
     for (const p of readPaths) {
-      const res = validateFilesystemAccess(p, 'read', this.workspaceRoot, permissions.filesystem, actor.role);
+      const res = validateFilesystemAccess(p, 'read', effectiveRoot, permissions.filesystem, actor.role);
       if (!res.allowed) return { allowed: false, requiresApproval: false, reason: res.reason };
     }
 
     for (const p of listPaths) {
-      const res = validateFilesystemAccess(p, 'list', this.workspaceRoot, permissions.filesystem, actor.role);
+      const res = validateFilesystemAccess(p, 'list', effectiveRoot, permissions.filesystem, actor.role);
       if (!res.allowed) return { allowed: false, requiresApproval: false, reason: res.reason };
     }
 
     for (const p of writePaths) {
-      const res = validateFilesystemAccess(p, 'write', this.workspaceRoot, permissions.filesystem, actor.role);
+      const res = validateFilesystemAccess(p, 'write', effectiveRoot, permissions.filesystem, actor.role);
       if (!res.allowed) return { allowed: false, requiresApproval: false, reason: res.reason };
     }
 
@@ -448,8 +476,15 @@ export class PolicyInterceptor {
     return this.workspaceRoot;
   }
 
-  checkPath(rawPath: string, operation: 'read' | 'write' | 'list', permissions: PermissionManifest, role: UserRole) {
-    return validateFilesystemAccess(rawPath, operation, this.workspaceRoot, permissions.filesystem, role);
+  checkPath(
+    rawPath: string,
+    operation: 'read' | 'write' | 'list',
+    permissions: PermissionManifest,
+    role: UserRole,
+    workspaceRootOverride?: string
+  ) {
+    const effectiveRoot = workspaceRootOverride ? path.resolve(workspaceRootOverride) : this.workspaceRoot;
+    return validateFilesystemAccess(rawPath, operation, effectiveRoot, permissions.filesystem, role);
   }
 
   checkShell(commandLine: string, permissions: PermissionManifest, role: UserRole) {

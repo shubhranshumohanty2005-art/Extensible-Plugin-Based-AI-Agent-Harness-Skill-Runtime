@@ -5,7 +5,7 @@
   "tools": ["read_file", "list_dir", "write_file"],
   "hooks": [],
   "permissions": {
-    "filesystem": ["read:./**", "write:./**"],
+    "filesystem": ["read:${workspace}/**", "write:${workspace}/**"],
     "network": ["deny:*"],
     "shell": []
   }

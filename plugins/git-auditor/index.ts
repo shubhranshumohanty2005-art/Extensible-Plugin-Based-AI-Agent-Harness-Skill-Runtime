@@ -21,7 +21,7 @@ export function activate(ctx: PluginContext): void {
     },
     execute: async (args, execCtx) => {
       const cmd = args.short === true ? 'git status --short' : 'git status';
-      return ctx.shell.run(cmd, execCtx.actor.role);
+      return ctx.shell.run(cmd, execCtx.actor.role, execCtx.workspaceRoot);
     },
   });
 
@@ -39,7 +39,7 @@ export function activate(ctx: PluginContext): void {
     execute: async (args, execCtx) => {
       const rawLimit = typeof args.limit === 'number' ? args.limit : 10;
       const limit = Math.min(Math.max(Math.floor(rawLimit), 1), 50);
-      return ctx.shell.run(`git log -n ${limit} --oneline`, execCtx.actor.role);
+      return ctx.shell.run(`git log -n ${limit} --oneline`, execCtx.actor.role, execCtx.workspaceRoot);
     },
   });
 
@@ -61,7 +61,7 @@ export function activate(ctx: PluginContext): void {
       if (typeof args.target === 'string' && args.target.trim().length > 0) {
         parts.push(sanitizeGitRef(args.target.trim()));
       }
-      return ctx.shell.run(parts.join(' '), execCtx.actor.role);
+      return ctx.shell.run(parts.join(' '), execCtx.actor.role, execCtx.workspaceRoot);
     },
   });
 

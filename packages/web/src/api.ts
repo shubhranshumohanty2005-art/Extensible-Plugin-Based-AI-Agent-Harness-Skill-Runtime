@@ -17,6 +17,9 @@ import type {
   SessionInfo,
   SkillInfoDto,
   UserRole,
+  WorkspaceFilePreviewDto,
+  WorkspaceFilesResponseDto,
+  WorkspaceMode,
 } from './types.js';
 
 export type { ActorProfile, AuthConfigResponse, DagTreeResponse, HealthResponse, SessionInfo };
@@ -178,14 +181,44 @@ export async function listSessions(baseUrl: string, token?: string): Promise<Ses
 export async function createSession(
   baseUrl: string,
   token: string | undefined,
-  title: string
+  title: string,
+  workspaceOpts?: { workspaceMode?: WorkspaceMode; workspaceRoot?: string }
 ): Promise<SessionInfo> {
   const res = await apiRequest<{ session: SessionInfo }>(baseUrl, '/sessions', {
     method: 'POST',
     token,
-    body: { title },
+    body: {
+      title,
+      ...(workspaceOpts?.workspaceMode ? { workspaceMode: workspaceOpts.workspaceMode } : {}),
+      ...(workspaceOpts?.workspaceRoot ? { workspaceRoot: workspaceOpts.workspaceRoot } : {}),
+    },
   });
   return res.session;
+}
+
+export async function fetchSessionFiles(
+  baseUrl: string,
+  token: string | undefined,
+  sessionId: string
+): Promise<WorkspaceFilesResponseDto> {
+  return apiRequest<WorkspaceFilesResponseDto>(
+    baseUrl,
+    `/sessions/${encodeURIComponent(sessionId)}/files`,
+    { token }
+  );
+}
+
+export async function readSessionFile(
+  baseUrl: string,
+  token: string | undefined,
+  sessionId: string,
+  filePath: string
+): Promise<WorkspaceFilePreviewDto> {
+  return apiRequest<WorkspaceFilePreviewDto>(
+    baseUrl,
+    `/sessions/${encodeURIComponent(sessionId)}/files/read?path=${encodeURIComponent(filePath)}`,
+    { token }
+  );
 }
 
 export async function deleteSession(

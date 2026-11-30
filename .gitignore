@@ -19,3 +19,4 @@ coverage/
 *embeddings-cache*.json
 playwright-report/
 test-results/
+workspaces/

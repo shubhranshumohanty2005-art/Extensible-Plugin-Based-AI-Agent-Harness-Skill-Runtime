@@ -5,7 +5,7 @@
   "tools": ["git_status", "git_log", "git_diff"],
   "hooks": [],
   "permissions": {
-    "filesystem": ["read:./**"],
+    "filesystem": ["read:${workspace}/**"],
     "network": ["deny:*"],
     "shell": ["allow:git diff,git log,git status,git show"]
   }

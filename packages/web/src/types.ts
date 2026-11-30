@@ -42,16 +42,37 @@ export interface HealthResponse {
   providers: HealthProviderDto[];
 }
 
+export type WorkspaceMode = 'empty' | 'sample' | 'path';
+
 export interface SessionInfo {
   id: string;
   ownerUid: string;
   title: string | null;
   defaultProvider: string | null;
   defaultModel: string | null;
+  workspaceRoot?: string | null;
   status: string;
   headNodeId: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface WorkspaceFileEntryDto {
+  path: string;
+  type: 'file' | 'dir';
+  size: number;
+}
+
+export interface WorkspaceFilesResponseDto {
+  workspaceRoot: string;
+  entries: WorkspaceFileEntryDto[];
+}
+
+export interface WorkspaceFilePreviewDto {
+  path: string;
+  content: string;
+  truncated: boolean;
+  totalLines: number;
 }
 
 export interface DagNodeDto {

@@ -28,10 +28,12 @@ import {
   fetchHealth,
   fetchMe,
   fetchProviders,
+  fetchSessionFiles,
   fetchTree,
   forkSessionNode,
   importSessionBundle,
   listSessions,
+  readSessionFile,
   replaySessionStream,
   resolveToolApproval,
   startMessageRun,
@@ -45,6 +47,7 @@ import { ForkDialog } from './components/ForkDialog.js';
 import { Landing } from './components/Landing.js';
 import { Login } from './components/Login.js';
 import { NodeInspector } from './components/NodeInspector.js';
+import { OpenFilesPanel } from './components/OpenFilesPanel.js';
 import { OverviewPanel } from './components/OverviewModal.js';
 import {
   configureRuntimeAuthEmulator,
@@ -138,6 +141,20 @@ export function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [newSessionTitle, setNewSessionTitle] = useState('Security Audit Session');
+  const [newWorkspaceMode, setNewWorkspaceMode] = useState<'sample' | 'empty' | 'path'>('sample');
+  const [newWorkspacePath, setNewWorkspacePath] = useState('');
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [sessionFiles, setSessionFiles] = useState<Array<{ path: string; type: 'file' | 'dir'; size: number }>>([]);
+  const [activeWorkspaceRoot, setActiveWorkspaceRoot] = useState<string | null>(null);
+  const [selectedWorkspaceFile, setSelectedWorkspaceFile] = useState<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    totalLines: number;
+  } | null>(null);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [inspectorMode, setInspectorMode] = useState<'inspector' | 'files'>('inspector');
 
   const [treeNodes, setTreeNodes] = useState<DagNodeDto[]>([]);
   const [hasMoreNodes, setHasMoreNodes] = useState(false);
@@ -363,7 +380,11 @@ export function App() {
     if (activeSessionId && actor) {
       dispatch({ type: 'CLEAR_LIVE' });
       setScrubberIndex(null);
+      setSelectedWorkspaceFile(null);
+      const sess = sessions.find((s) => s.id === activeSessionId);
+      setActiveWorkspaceRoot(sess?.workspaceRoot ?? null);
       void loadSessionDetails(activeSessionId);
+      void loadWorkspaceFiles(activeSessionId);
     }
   }, [activeSessionId, actor]);
 
@@ -469,23 +490,86 @@ export function App() {
     navigate('#/');
   };
 
+  const loadWorkspaceFiles = useCallback(
+    async (sessionId: string) => {
+      setFilesLoading(true);
+      setFilesError(null);
+      try {
+        const token = await getToken();
+        const res = await fetchSessionFiles(baseUrl, token, sessionId);
+        setActiveWorkspaceRoot(res.workspaceRoot);
+        setSessionFiles(res.entries);
+      } catch (err) {
+        setFilesError(err instanceof Error ? err.message : 'Failed to load workspace files');
+      } finally {
+        setFilesLoading(false);
+      }
+    },
+    [baseUrl, getToken]
+  );
+
+  const handleSelectWorkspaceFile = useCallback(
+    async (relPath: string) => {
+      if (!activeSessionId) return;
+      setFilesError(null);
+      try {
+        const token = await getToken();
+        const preview = await readSessionFile(baseUrl, token, activeSessionId, relPath);
+        setSelectedWorkspaceFile(preview);
+      } catch (err) {
+        setFilesError(err instanceof Error ? err.message : 'Failed to read file');
+      }
+    },
+    [activeSessionId, baseUrl, getToken]
+  );
+
   const handleCreateSession = async () => {
+    setWorkspaceError(null);
     const token = await getToken();
-    const created = await createSession(baseUrl, token, newSessionTitle.trim() || 'New Session');
-    setSessions((prev) => [created, ...prev]);
-    setActiveSessionId(created.id);
-    setTreeNodes([]);
-    setActiveBranchForRun('main');
+    try {
+      const created = await createSession(
+        baseUrl,
+        token,
+        newSessionTitle.trim() || 'New Session',
+        {
+          workspaceMode: newWorkspaceMode,
+          ...(newWorkspaceMode === 'path' && newWorkspacePath.trim()
+            ? { workspaceRoot: newWorkspacePath.trim() }
+            : {}),
+        }
+      );
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      setActiveWorkspaceRoot(created.workspaceRoot ?? null);
+      setSelectedWorkspaceFile(null);
+      setTreeNodes([]);
+      setActiveBranchForRun('main');
+      void loadWorkspaceFiles(created.id);
+    } catch (err) {
+      setWorkspaceError(err instanceof Error ? err.message : 'Failed to create session');
+    }
   };
 
   const handleSendPrompt = async () => {
     if (!prompt.trim() || !actor) return;
+    setWorkspaceError(null);
     const token = await getToken();
     let targetSessionId = activeSessionId;
     if (!targetSessionId) {
-      const created = await createSession(baseUrl, token, newSessionTitle.trim() || 'New Session');
+      const created = await createSession(
+        baseUrl,
+        token,
+        newSessionTitle.trim() || 'New Session',
+        {
+          workspaceMode: newWorkspaceMode,
+          ...(newWorkspaceMode === 'path' && newWorkspacePath.trim()
+            ? { workspaceRoot: newWorkspacePath.trim() }
+            : {}),
+        }
+      );
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
+      setActiveWorkspaceRoot(created.workspaceRoot ?? null);
       targetSessionId = created.id;
     }
 
@@ -512,6 +596,7 @@ export function App() {
       });
     } finally {
       await loadSessionDetails(targetSessionId);
+      await loadWorkspaceFiles(targetSessionId);
       dispatch({ type: 'FINALIZE_RUN' });
     }
   };
@@ -916,9 +1001,36 @@ export function App() {
                       : 'Create new session'
                   }
                   aria-label="Create new session"
+                  data-testid="create-session-btn"
                 >
                   <Plus size={14} />
                 </button>
+              </div>
+              <div className="workspace-picker">
+                <label className="workspace-picker-label">
+                  Workspace
+                  <select
+                    value={newWorkspaceMode}
+                    onChange={(e) => setNewWorkspaceMode(e.target.value as 'sample' | 'empty' | 'path')}
+                    aria-label="Workspace mode"
+                    data-testid="workspace-mode-select"
+                  >
+                    <option value="sample">Sample project (vulnerable-app)</option>
+                    <option value="empty">Empty workspace</option>
+                    <option value="path">Custom folder path</option>
+                  </select>
+                </label>
+                {newWorkspaceMode === 'path' && (
+                  <input
+                    type="text"
+                    value={newWorkspacePath}
+                    onChange={(e) => setNewWorkspacePath(e.target.value)}
+                    placeholder="e.g. ./samples/vulnerable-app"
+                    aria-label="Custom workspace folder path"
+                    data-testid="workspace-path-input"
+                  />
+                )}
+                {workspaceError && <div className="err-text">{workspaceError}</div>}
               </div>
 
               <ul className="session-list">
@@ -1094,10 +1206,30 @@ export function App() {
             </div>
           </section>
 
-          {/* Right Panel: Node Inspector + Mini Diff/Cost Link */}
+          {/* Right Panel: Node Inspector / Open Files */}
           <aside className="studio-inspector">
             <div className="inspector-topbar">
-              <h4>Node Inspector</h4>
+              <div className="inspector-mode-tabs">
+                <button
+                  type="button"
+                  className={`tab-btn ${inspectorMode === 'inspector' ? 'is-active' : ''}`}
+                  onClick={() => setInspectorMode('inspector')}
+                  data-testid="right-tab-inspector"
+                >
+                  Inspector
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${inspectorMode === 'files' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setInspectorMode('files');
+                    if (activeSessionId) void loadWorkspaceFiles(activeSessionId);
+                  }}
+                  data-testid="right-tab-files"
+                >
+                  Open files
+                </button>
+              </div>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -1107,12 +1239,37 @@ export function App() {
                 Diff / Cost
               </button>
             </div>
-            <NodeInspector
-              node={selectedNode}
-              allNodes={mergedNodes}
-              onSelectNode={(id) => setSelectedNodeId(id)}
-              onRequestFork={(n) => setForkAnchor(n)}
-            />
+            {(activeWorkspaceRoot || sessions.find((s) => s.id === activeSessionId)?.workspaceRoot) && (
+              <div
+                className="workspace-active-badge"
+                title={activeWorkspaceRoot ?? sessions.find((s) => s.id === activeSessionId)?.workspaceRoot ?? ''}
+                data-testid="active-workspace-path"
+              >
+                Workspace: <code>{activeWorkspaceRoot ?? sessions.find((s) => s.id === activeSessionId)?.workspaceRoot}</code>
+              </div>
+            )}
+            {inspectorMode === 'files' ? (
+              <OpenFilesPanel
+                workspaceRoot={
+                  activeWorkspaceRoot ??
+                  sessions.find((s) => s.id === activeSessionId)?.workspaceRoot ??
+                  null
+                }
+                entries={sessionFiles}
+                selectedFile={selectedWorkspaceFile}
+                loading={filesLoading}
+                error={filesError}
+                onRefresh={() => activeSessionId && void loadWorkspaceFiles(activeSessionId)}
+                onSelectFile={(relPath) => void handleSelectWorkspaceFile(relPath)}
+              />
+            ) : (
+              <NodeInspector
+                node={selectedNode}
+                allNodes={mergedNodes}
+                onSelectNode={(id) => setSelectedNodeId(id)}
+                onRequestFork={(n) => setForkAnchor(n)}
+              />
+            )}
           </aside>
         </div>
       )}
