@@ -2,6 +2,23 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.2] - 2026-11-30
+
+### Public Publish Readiness, Cross-Platform Launchers & CI Hardening
+
+### Security
+- Verified all commits and tags (`22` commits, `286` unique blobs) contain zero leaked API keys, tokens, `.env` files, private keys, or Firebase service-account JSONs.
+- Redacted all session, run, node, and tool-call UUIDs from `docs/live-runs/*.md` transcripts and expanded `.gitignore` to cover `harness.config.local.json`, `.firebase/`, and debug logs.
+- Upgraded `vitest` across all workspace packages from `^3.0.4` to `^4.1.12`, eliminating all 5 dev-dependency vulnerabilities (`2` critical in `tinypool`, `3` moderate in `vitest` / `@vitest/mocker`) so full `pnpm audit` reports **0 known vulnerabilities**.
+- Enforced blocking `pnpm audit --prod --audit-level=high` inside `run.bat check`, `run.sh check`, and GitHub Actions CI.
+
+### Added
+- **Cross-Platform Launcher (`run.sh`, `scripts/e2e-exec.sh`)**: Added Bash 3.2+ compatible launcher matching `run.bat` (`start`, `dev`, `demo`, `check`, `smoke`, `e2e`, `docker [probe]`, `setup`) with automatic `REQUIRE_DOCKER=1` export when Docker Engine is reachable and LF line endings via `.gitattributes`.
+- **Hardened GitHub Actions CI (`.github/workflows/ci.yml`)**: Runs frozen-lockfile install, secret-scan, high/critical production audit gate, build, typecheck, lint, `REQUIRE_DOCKER=1` test suite with `node:22-alpine` pre-pull, and `./run.sh docker probe` (`GET /` and `GET /auth/config` -> `200`). Moved live Groq/NIM smoke (skipped when `GROQ_API_KEY` / `NVIDIA_API_KEY` secrets are absent) and Playwright + Firebase Auth Emulator E2E to a dedicated `workflow_dispatch` job.
+- **Publish Documentation & Fresh-Clone Hygiene**: Updated `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, and `.env.example` with cross-platform Quickstart commands, `1.x` security support scope, relative links, and verified clean-clone bootstrap.
+
+---
+
 ## [1.1.1] - 2026-11-30
 
 ### Security Patching, Docker Test Determinism & Regression Safety
