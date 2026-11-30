@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and tag Docker image locally without pushing to GHCR or creating a GitHub Release"
+        type: boolean
+        required: true
+        default: true
 
 permissions:
   contents: read
@@ -54,24 +61,31 @@ jobs:
       - name: Compute lowercase GHCR image repository
         run: |
           IMAGE_REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            IMAGE_TAG="dry-run-${{ github.run_id }}"
+          else
+            IMAGE_TAG="${{ github.ref_name }}"
+          fi
           echo "IMAGE_REPO=${IMAGE_REPO}" >> "$GITHUB_ENV"
-          echo "IMAGE_TAG=${{ github.ref_name }}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> "$GITHUB_ENV"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push release Docker image
+      - name: Build release Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: true
+          load: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          push: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
           tags: |
             ghcr.io/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
             ghcr.io/${{ env.IMAGE_REPO }}:latest
@@ -79,7 +93,12 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ env.IMAGE_REPO }}
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
 
+      - name: Verify local image tag (dry-run only)
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: docker image inspect "ghcr.io/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}" --format '{{.RepoTags}}'
+
       - name: Create GitHub Release if missing
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
