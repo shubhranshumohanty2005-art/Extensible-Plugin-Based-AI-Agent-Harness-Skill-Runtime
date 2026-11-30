@@ -4,15 +4,19 @@ import {
   downloadAdminAuditExport,
   fetchAdminAudit,
   fetchAdminUsers,
+  fetchConfig,
   fetchPlugins,
   fetchProviders,
   fetchSkills,
+  patchAdminSettings,
+  refreshProviderModels,
   reloadPlugin,
   updateAdminUser,
 } from '../api.js';
 import type {
   AdminUserDto,
   AuditEntryDto,
+  MaskedHarnessConfigDto,
   PluginInfoDto,
   ProviderStatusDto,
   SkillInfoDto,
@@ -23,22 +27,48 @@ export interface AdminPanelProps {
   baseUrl: string;
   token?: string;
   role: UserRole;
+  onProvidersChanged?: (providers: ProviderStatusDto[]) => void;
 }
 
-export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
+export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPanelProps) {
   const [users, setUsers] = useState<AdminUserDto[]>([]);
   const [audit, setAudit] = useState<AuditEntryDto[]>([]);
   const [plugins, setPlugins] = useState<PluginInfoDto[]>([]);
   const [skills, setSkills] = useState<SkillInfoDto[]>([]);
   const [providers, setProviders] = useState<ProviderStatusDto[]>([]);
+  const [configData, setConfigData] = useState<MaskedHarnessConfigDto | null>(null);
+  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'settings'>('overview');
+
+  const [maxStepsDraft, setMaxStepsDraft] = useState('');
+  const [runBudgetDraft, setRunBudgetDraft] = useState('');
+  const [dailyBudgetDraft, setDailyBudgetDraft] = useState('');
+  const [toolTimeoutDraft, setToolTimeoutDraft] = useState('');
+  const [fastProviderDraft, setFastProviderDraft] = useState('');
+  const [reasoningProviderDraft, setReasoningProviderDraft] = useState('');
+  const [enabledDraft, setEnabledDraft] = useState<Record<string, boolean>>({});
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+
   const [actionFilter, setActionFilter] = useState('');
   const [uidFilter, setUidFilter] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const syncDrafts = (cfg: MaskedHarnessConfigDto) => {
+    setMaxStepsDraft(String(cfg.limits.maxSteps));
+    setRunBudgetDraft(String(cfg.limits.runTokenBudget));
+    setDailyBudgetDraft(String(cfg.limits.dailyTokenBudget));
+    setToolTimeoutDraft(String(cfg.limits.toolTimeoutMs));
+    setFastProviderDraft(cfg.routing.fastProvider);
+    setReasoningProviderDraft(cfg.routing.reasoningProvider);
+    const map: Record<string, boolean> = {};
+    for (const p of cfg.providers) map[p.id] = p.enabled;
+    setEnabledDraft(map);
+  };
+
   const loadAll = async () => {
     if (role !== 'admin') return;
     try {
-      const [u, a, pl, sk, pr] = await Promise.all([
+      const [u, a, pl, sk, pr, cfg] = await Promise.all([
         fetchAdminUsers(baseUrl, token),
         fetchAdminAudit(baseUrl, token, {
           uid: uidFilter.trim() || undefined,
@@ -48,12 +78,18 @@ export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
         fetchPlugins(baseUrl, token),
         fetchSkills(baseUrl, token),
         fetchProviders(baseUrl, token),
+        fetchConfig(baseUrl, token).catch(() => null),
       ]);
       setUsers(u);
       setAudit(a);
       setPlugins(pl);
       setSkills(sk);
       setProviders(pr);
+      onProvidersChanged?.(pr);
+      if (cfg) {
+        setConfigData(cfg);
+        syncDrafts(cfg);
+      }
       setStatusMsg(null);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to load admin telemetry');
@@ -90,10 +126,72 @@ export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
     URL.revokeObjectURL(url);
   };
 
+  const handleRefreshModels = async () => {
+    setRefreshingModels(true);
+    try {
+      const updated = await refreshProviderModels(baseUrl, token);
+      setProviders(updated);
+      onProvidersChanged?.(updated);
+      setStatusMsg(null);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to refresh provider models');
+    } finally {
+      setRefreshingModels(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await patchAdminSettings(baseUrl, token, {
+        limits: {
+          maxSteps: Number.parseInt(maxStepsDraft, 10) || undefined,
+          runTokenBudget: Number.parseInt(runBudgetDraft, 10) || undefined,
+          dailyTokenBudget: Number.parseInt(dailyBudgetDraft, 10) || undefined,
+          toolTimeoutMs: Number.parseInt(toolTimeoutDraft, 10) || undefined,
+        },
+        routing: {
+          fastProvider: fastProviderDraft || undefined,
+          reasoningProvider: reasoningProviderDraft || undefined,
+        },
+        enabledProviders: enabledDraft,
+      });
+      setConfigData(res.config);
+      syncDrafts(res.config);
+      setProviders(res.providers);
+      onProvidersChanged?.(res.providers);
+      setStatusMsg('Runtime settings saved and audited.');
+      await loadAll();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to save runtime settings');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   return (
     <div className="admin-panel" data-testid="admin-panel">
       <div className="panel-subhead">
-        <h3>Admin Governance &amp; Telemetry</h3>
+        <div className="row-gap">
+          <h3>Admin Governance &amp; Telemetry</h3>
+          <button
+            type="button"
+            className={`tab-btn ${adminSubTab === 'overview' ? 'is-active' : ''}`}
+            onClick={() => setAdminSubTab('overview')}
+            data-testid="admin-tab-telemetry"
+          >
+            Telemetry &amp; Audit
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${adminSubTab === 'settings' ? 'is-active' : ''}`}
+            onClick={() => setAdminSubTab('settings')}
+            data-testid="admin-tab-settings"
+          >
+            Settings &amp; Registry
+          </button>
+        </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadAll()}>
           <RefreshCw size={13} />
           Refresh All
@@ -102,6 +200,119 @@ export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
 
       {statusMsg && <div className="alert-chip alert-danger">{statusMsg}</div>}
 
+      {adminSubTab === 'settings' ? (
+        <section className="card" data-testid="admin-settings-panel">
+          <h4>Runtime Settings (`PATCH /admin/settings`)</h4>
+          {!configData ? (
+            <p className="muted-sm">Loading active masked configuration...</p>
+          ) : (
+            <form onSubmit={(e) => void handleSaveSettings(e)} className="stack">
+              <div className="admin-grid">
+                <div className="stack">
+                  <label className="field">
+                    <span>Max Steps per Run</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={maxStepsDraft}
+                      onChange={(e) => setMaxStepsDraft(e.target.value)}
+                      data-testid="settings-max-steps"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Run Token Budget</span>
+                    <input
+                      type="number"
+                      min={100}
+                      value={runBudgetDraft}
+                      onChange={(e) => setRunBudgetDraft(e.target.value)}
+                      data-testid="settings-run-budget"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Daily Token Budget</span>
+                    <input
+                      type="number"
+                      min={100}
+                      value={dailyBudgetDraft}
+                      onChange={(e) => setDailyBudgetDraft(e.target.value)}
+                      data-testid="settings-daily-budget"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Tool Timeout (ms)</span>
+                    <input
+                      type="number"
+                      min={500}
+                      value={toolTimeoutDraft}
+                      onChange={(e) => setToolTimeoutDraft(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="stack">
+                  <label className="field">
+                    <span>Fast Routing Provider ID</span>
+                    <select
+                      value={fastProviderDraft}
+                      onChange={(e) => setFastProviderDraft(e.target.value)}
+                    >
+                      {configData.providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} ({p.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Reasoning Routing Provider ID</span>
+                    <select
+                      value={reasoningProviderDraft}
+                      onChange={(e) => setReasoningProviderDraft(e.target.value)}
+                    >
+                      {configData.providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} ({p.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="field">
+                    <span>Enabled Providers (Registry)</span>
+                    <div className="stack">
+                      {configData.providers.map((p) => (
+                        <label key={p.id} className="row-gap">
+                          <input
+                            type="checkbox"
+                            checked={enabledDraft[p.id] ?? p.enabled}
+                            onChange={(e) =>
+                              setEnabledDraft((prev) => ({ ...prev, [p.id]: e.target.checked }))
+                            }
+                          />
+                          <span>
+                            {p.label} (<code>{p.id}</code>) — {p.defaultModel} [{p.configured ? 'key set' : 'no key'}]
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="row-gap">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingSettings}
+                  data-testid="save-settings-btn"
+                >
+                  {savingSettings ? 'Saving...' : 'Save Runtime Settings'}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      ) : (
+      <>
       <div className="admin-grid">
         <section className="card">
           <h4>Users &amp; Roles</h4>
@@ -156,11 +367,26 @@ export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
           <h4>Providers, Plugins &amp; Skills</h4>
           <div className="stack">
             <div>
-              <strong>Model Providers</strong>
+              <div className="row-between">
+                <strong>Model Providers</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => void handleRefreshModels()}
+                  disabled={refreshingModels}
+                  data-testid="refresh-models-btn"
+                >
+                  <RefreshCw size={12} />
+                  {refreshingModels ? 'Discovering...' : 'Refresh models'}
+                </button>
+              </div>
               <ul className="compact-list">
                 {providers.map((p) => (
                   <li key={p.name}>
-                    <code>{p.name}</code> ({p.model}) — {p.configured ? 'configured' : 'unconfigured'}
+                    <code>{p.label ?? p.name}</code> ({p.model}) —{' '}
+                    {p.configured ? 'configured' : 'unconfigured'}
+                    {p.validationStatus ? ` [${p.validationStatus}]` : ''}
+                    {p.warning ? ` — ${p.warning}` : ''}
                   </li>
                 ))}
               </ul>
@@ -255,6 +481,8 @@ export function AdminPanel({ baseUrl, token, role }: AdminPanelProps) {
           </table>
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

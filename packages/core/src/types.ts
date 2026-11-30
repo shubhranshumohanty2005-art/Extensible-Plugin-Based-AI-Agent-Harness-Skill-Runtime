@@ -90,8 +90,15 @@ export interface ModelChatOptions {
 
 export interface ModelProvider {
   readonly name: string;
-  readonly defaultModel: string;
+  readonly label?: string;
+  readonly roles?: string[];
+  readonly models?: string[];
+  defaultModel: string;
+  enabled?: boolean;
   isConfigured(): boolean;
+  listModels?: (options?: { timeoutMs?: number }) => Promise<string[]>;
+  setDefaultModel?: (model: string) => void;
+  setEnabled?: (enabled: boolean) => void;
   chat(
     messages: ChatMessage[],
     tools: McpToolDefinition[],

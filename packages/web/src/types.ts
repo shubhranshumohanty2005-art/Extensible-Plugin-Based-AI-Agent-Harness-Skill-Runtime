@@ -21,11 +21,25 @@ export interface AuthConfigResponse {
   emulatorHost?: string;
 }
 
+export interface HealthProviderDto {
+  name: string;
+  id?: string;
+  label?: string;
+  configured: boolean;
+  enabled?: boolean;
+  model?: string;
+  defaultModel?: string;
+  models?: string[];
+  roles?: string[];
+  validationStatus?: 'unconfigured' | 'verified' | 'fallback' | 'unreachable';
+  warning?: string;
+}
+
 export interface HealthResponse {
   status: string;
   authDisabled: boolean;
   sandboxMode?: 'docker' | 'local_fallback' | 'local';
-  providers: Array<{ name: string; configured: boolean }>;
+  providers: HealthProviderDto[];
 }
 
 export interface SessionInfo {
@@ -221,10 +235,86 @@ export interface SkillInfoDto {
 
 export interface ProviderStatusDto {
   name: string;
+  id?: string;
+  label?: string;
   model: string;
+  defaultModel?: string;
+  models?: string[];
+  availableModels?: string[];
+  roles?: string[];
+  enabled?: boolean;
   configured: boolean;
+  validationStatus?: 'unconfigured' | 'verified' | 'fallback' | 'unreachable';
+  warning?: string;
   rateLimit: {
     remainingRequests: number | null;
     cooldownUntilMs: number;
   };
+}
+
+export interface MaskedHarnessConfigDto {
+  precedence: string[];
+  server: {
+    host: string;
+    port: number;
+    vitePort: number;
+    corsOrigins: string[];
+  };
+  providers: Array<{
+    id: string;
+    label: string;
+    kind: 'openai-compatible' | 'mock';
+    enabled: boolean;
+    baseUrl: string;
+    apiKeyEnv: string;
+    configured: boolean;
+    apiKeyMasked: string | null;
+    models: string[];
+    defaultModel: string;
+    roles: string[];
+    timeoutMs: number;
+    pricing: { inputPer1M: number; outputPer1M: number };
+  }>;
+  routing: {
+    fastProvider: string;
+    reasoningProvider: string;
+    complexityCharThreshold: number;
+    maxRetriesPerProvider: number;
+    baseBackoffMs: number;
+    reasoningKeywords: string[];
+  };
+  limits: {
+    maxSteps: number;
+    runTokenBudget: number;
+    dailyTokenBudget: number;
+    skillIdleEvictSteps: number;
+    toolTimeoutMs: number;
+    stepTimeoutMs: number;
+    runTimeoutMs: number;
+    stallTimeoutMs: number;
+    maxToolOutputChars: number;
+    maxDirEntries: number;
+    maxSearchMatches: number;
+    historyCompactAfterMessages: number;
+    budgetWarnRatio: number;
+    loopIdenticalThreshold: number;
+    loopNoNewInfoSteps: number;
+    eventBufferSize: number;
+  };
+  agent: {
+    systemPrompt: string;
+  };
+  workspace: {
+    workspacesDir: string;
+    allowedParents: string[];
+    defaultSampleDir: string;
+  };
+}
+
+export interface RuntimeSettingsPatchDto {
+  limits?: Partial<MaskedHarnessConfigDto['limits']>;
+  routing?: Partial<MaskedHarnessConfigDto['routing']>;
+  agent?: Partial<MaskedHarnessConfigDto['agent']>;
+  enabledProviders?: Record<string, boolean>;
+  defaultModels?: Record<string, string>;
 }

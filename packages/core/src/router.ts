@@ -9,8 +9,8 @@ import type {
 } from './types.js';
 
 export interface ModelRoutingRules {
-  fastProvider: 'groq' | 'nim';
-  reasoningProvider: 'groq' | 'nim';
+  fastProvider: string;
+  reasoningProvider: string;
   complexityCharThreshold: number;
   maxRetriesPerProvider: number;
   baseBackoffMs: number;
@@ -99,8 +99,29 @@ export class ModelRouter {
     this.eventBus = options.eventBus;
   }
 
+  updateRules(patch: Partial<ModelRoutingRules>): void {
+    Object.assign(this.rules, patch);
+  }
+
+  getRules(): ModelRoutingRules {
+    return { ...this.rules, reasoningKeywords: [...this.rules.reasoningKeywords] };
+  }
+
+  setProviders(providers: ModelProvider[]): void {
+    this.providers.clear();
+    for (const p of providers) {
+      this.providers.set(p.name, p);
+    }
+  }
+
+  getProviders(): ModelProvider[] {
+    return Array.from(this.providers.values());
+  }
+
   getConfiguredProviders(): ModelProvider[] {
-    return Array.from(this.providers.values()).filter((p) => p.isConfigured());
+    return Array.from(this.providers.values()).filter(
+      (p) => p.enabled !== false && p.isConfigured()
+    );
   }
 
   selectProviderChain(ctx: RoutingContext): Array<{ provider: ModelProvider; reason: string }> {

@@ -197,7 +197,10 @@ describe('HarnessStore', () => {
       branchLabel: 'nim-fork',
     });
 
-    const report = store.getSessionCostReport(session.id);
+    const report = store.getSessionCostReport(session.id, {
+      groq: { inputPer1M: 0.1, outputPer1M: 0.3 },
+      nim: { inputPer1M: 0.25, outputPer1M: 0.75 },
+    });
     expect(report.totals.calls).toBe(2);
     expect(report.totals.totalTokens).toBe(3500);
     expect(report.byProvider.groq?.estimatedCostUsd).toBeGreaterThan(0);

@@ -7,9 +7,11 @@ import type {
   DagTreeResponse,
   ForkOverridesDto,
   HealthResponse,
+  MaskedHarnessConfigDto,
   PluginInfoDto,
   ProviderStatusDto,
   RuntimeEventDto,
+  RuntimeSettingsPatchDto,
   SessionCostReportDto,
   SessionExportBundleDto,
   SessionInfo,
@@ -327,8 +329,37 @@ export async function fetchSkills(baseUrl: string, token?: string): Promise<Skil
 }
 
 export async function fetchProviders(baseUrl: string, token?: string): Promise<ProviderStatusDto[]> {
-  const res = await apiRequest<{ providers: ProviderStatusDto[] }>(baseUrl, '/providers', { token });
-  return res.providers;
+  const res = await apiRequest<{ providers?: ProviderStatusDto[] }>(baseUrl, '/providers', { token });
+  return Array.isArray(res.providers) ? res.providers : [];
+}
+
+export async function refreshProviderModels(baseUrl: string, token?: string): Promise<ProviderStatusDto[]> {
+  const res = await apiRequest<{ providers?: ProviderStatusDto[] }>(baseUrl, '/providers/refresh', {
+    method: 'POST',
+    token,
+  });
+  return Array.isArray(res.providers) ? res.providers : [];
+}
+
+export async function fetchConfig(baseUrl: string, token?: string): Promise<MaskedHarnessConfigDto> {
+  const res = await apiRequest<{ config: MaskedHarnessConfigDto }>(baseUrl, '/config', { token });
+  return res.config;
+}
+
+export async function patchAdminSettings(
+  baseUrl: string,
+  token: string | undefined,
+  patch: RuntimeSettingsPatchDto
+): Promise<{ config: MaskedHarnessConfigDto; providers: ProviderStatusDto[] }> {
+  return apiRequest<{ config: MaskedHarnessConfigDto; providers: ProviderStatusDto[] }>(
+    baseUrl,
+    '/admin/settings',
+    {
+      method: 'PATCH',
+      token,
+      body: patch,
+    }
+  );
 }
 
 export async function reloadPlugin(

@@ -61,7 +61,7 @@ export class AgentKernel {
   readonly skills: SkillManager;
   readonly redactor: SecretRedactor;
   readonly taintTracker: UntrustedTaintTracker;
-  private readonly config: AgentKernelConfig;
+  private config: AgentKernelConfig;
   private readonly pendingApprovals = new Map<string, PendingApproval>();
 
   constructor(options: {
@@ -183,6 +183,14 @@ export class AgentKernel {
 
   hasPendingApproval(sessionId: string, callId: string): boolean {
     return this.pendingApprovals.has(`${sessionId}:${callId}`);
+  }
+
+  updateConfig(patch: Partial<AgentKernelConfig>): void {
+    this.config = { ...this.config, ...patch };
+  }
+
+  getConfig(): AgentKernelConfig {
+    return { ...this.config };
   }
 
   async run(request: AgentRunRequest): Promise<AgentRunResult> {

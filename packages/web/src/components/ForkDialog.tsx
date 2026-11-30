@@ -2,13 +2,20 @@ import React, { useState } from 'react';
 import { GitBranch, X } from 'lucide-react';
 import type { DagNodeDto, ForkOverridesDto } from '../types.js';
 
+export interface ForkProviderOption {
+  id: string;
+  label: string;
+  defaultModel?: string;
+}
+
 export interface ForkDialogProps {
   anchorNode: DagNodeDto | null;
+  providers?: ForkProviderOption[];
   onClose: () => void;
   onSubmit: (nodeId: string, overrides: ForkOverridesDto) => Promise<void> | void;
 }
 
-export function ForkDialog({ anchorNode, onClose, onSubmit }: ForkDialogProps) {
+export function ForkDialog({ anchorNode, providers = [], onClose, onSubmit }: ForkDialogProps) {
   const [branchLabel, setBranchLabel] = useState(() => `fork-${Math.random().toString(36).slice(2, 6)}`);
   const [prompt, setPrompt] = useState('');
   const [provider, setProvider] = useState('');
@@ -17,6 +24,9 @@ export function ForkDialog({ anchorNode, onClose, onSubmit }: ForkDialogProps) {
   const [submitting, setSubmitting] = useState(false);
 
   if (!anchorNode) return null;
+
+  const selectedProviderMeta = providers.find((p) => p.id === provider);
+  const modelPlaceholder = selectedProviderMeta?.defaultModel || 'provider/model-id';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,9 +96,11 @@ export function ForkDialog({ anchorNode, onClose, onSubmit }: ForkDialogProps) {
               <span>Provider Override</span>
               <select value={provider} onChange={(e) => setProvider(e.target.value)}>
                 <option value="">Auto / Inherit</option>
-                <option value="groq">Groq</option>
-                <option value="nim">NVIDIA NIM</option>
-                <option value="mock">MockProvider</option>
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field" style={{ flex: 1 }}>
@@ -97,7 +109,7 @@ export function ForkDialog({ anchorNode, onClose, onSubmit }: ForkDialogProps) {
                 type="text"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="openai/gpt-oss-20b"
+                placeholder={modelPlaceholder}
               />
             </label>
           </div>

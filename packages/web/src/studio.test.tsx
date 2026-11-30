@@ -173,7 +173,17 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     const onClose = vi.fn();
     const anchor = makeNode({ id: 'anchor-1234', type: 'model' });
 
-    render(<ForkDialog anchorNode={anchor} onClose={onClose} onSubmit={onSubmit} />);
+    render(
+      <ForkDialog
+        anchorNode={anchor}
+        providers={[
+          { id: 'groq', label: 'Groq', defaultModel: 'openai/gpt-oss-20b' },
+          { id: 'nim', label: 'NVIDIA NIM', defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
+        ]}
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />
+    );
 
     const branchInput = screen.getByPlaceholderText('nim-audit-branch');
     await user.clear(branchInput);
@@ -181,7 +191,7 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
 
     await user.type(screen.getByPlaceholderText(/Continue with an alternative prompt/i), 'Try NIM');
     await user.selectOptions(screen.getByLabelText(/Provider Override/i), 'nim');
-    await user.type(screen.getByPlaceholderText('openai/gpt-oss-20b'), 'nvidia/nemotron-3.5-lightning-30b-a3b');
+    await user.type(screen.getByLabelText(/Model Override/i), 'nvidia/nemotron-3.5-lightning-30b-a3b');
     await user.type(screen.getByPlaceholderText('security-audit, pr-review'), 'security-audit, pr-review');
 
     await user.click(screen.getByRole('button', { name: /Create Fork Branch/i }));

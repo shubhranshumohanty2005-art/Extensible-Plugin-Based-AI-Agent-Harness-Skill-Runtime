@@ -62,6 +62,7 @@ export interface SessionRecord {
   title: string | null;
   defaultProvider: string | null;
   defaultModel: string | null;
+  workspaceRoot: string | null;
   headNodeId: string | null;
   status: string;
   createdAt: number;

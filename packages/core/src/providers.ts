@@ -225,9 +225,13 @@ export class ToolCallAssembler {
 
 export interface OpenAICompatibleConfig {
   name: string;
+  label?: string;
   baseUrl: string;
   apiKey?: string;
   defaultModel: string;
+  models?: string[];
+  roles?: string[];
+  enabled?: boolean;
   timeoutMs?: number;
   rateTracker?: ProviderRateTracker;
   fetchFn?: typeof fetch;
@@ -235,7 +239,11 @@ export interface OpenAICompatibleConfig {
 
 export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
-  readonly defaultModel: string;
+  readonly label: string;
+  readonly roles: string[];
+  readonly models: string[];
+  defaultModel: string;
+  enabled: boolean;
   protected readonly baseUrl: string;
   protected readonly apiKey?: string;
   protected readonly timeoutMs: number;
@@ -244,16 +252,69 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
   constructor(config: OpenAICompatibleConfig) {
     this.name = config.name;
+    this.label = config.label ?? config.name;
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.apiKey = config.apiKey;
     this.defaultModel = config.defaultModel;
+    this.models = config.models && config.models.length > 0 ? [...config.models] : [config.defaultModel];
+    this.roles = config.roles ?? [];
+    this.enabled = config.enabled ?? true;
     this.timeoutMs = config.timeoutMs ?? 30_000;
     this.rateTracker = config.rateTracker ?? new ProviderRateTracker();
     this.fetchFn = config.fetchFn ?? fetch;
   }
 
+  setDefaultModel(model: string): void {
+    this.defaultModel = model;
+    if (!this.models.includes(model)) {
+      this.models.unshift(model);
+    }
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
   isConfigured(): boolean {
-    return Boolean(this.apiKey && this.apiKey.trim().length > 0);
+    return this.enabled && Boolean(this.apiKey && this.apiKey.trim().length > 0);
+  }
+
+  async listModels(options?: { timeoutMs?: number }): Promise<string[]> {
+    if (!this.apiKey || !this.apiKey.trim()) {
+      return [];
+    }
+    const timeoutMs = options?.timeoutMs ?? Math.min(this.timeoutMs, 10_000);
+    const response = await this.fetchFn(`${this.baseUrl}/models`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new ProviderHttpError(
+        this.name,
+        response.status,
+        `${this.name} /models HTTP ${response.status}: ${errText.slice(0, 200)}`
+      );
+    }
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: unknown }>;
+      models?: Array<{ id?: unknown }>;
+    };
+    const rawList = Array.isArray(payload.data)
+      ? payload.data
+      : Array.isArray(payload.models)
+        ? payload.models
+        : [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+      if (item && typeof item.id === 'string' && item.id.trim()) {
+        seen.add(item.id.trim());
+      }
+    }
+    return Array.from(seen);
   }
 
   async *chat(
@@ -488,17 +549,25 @@ export type MockTurnHandler = (
 
 export class MockProvider implements ModelProvider {
   readonly name: string;
+  readonly label: string;
   readonly defaultModel: string;
+  enabled: boolean;
   private readonly handler?: MockTurnHandler;
 
-  constructor(options?: { name?: string; defaultModel?: string; handler?: MockTurnHandler }) {
+  constructor(options?: { name?: string; label?: string; defaultModel?: string; enabled?: boolean; handler?: MockTurnHandler }) {
     this.name = options?.name ?? 'mock';
+    this.label = options?.label ?? 'MockProvider';
     this.defaultModel = options?.defaultModel ?? 'mock-harness-v1';
+    this.enabled = options?.enabled ?? true;
     this.handler = options?.handler;
   }
 
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
   isConfigured(): boolean {
-    return true;
+    return this.enabled;
   }
 
   async *chat(

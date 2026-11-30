@@ -70,10 +70,18 @@ interface SessionRow {
   title: string | null;
   default_provider: string | null;
   default_model: string | null;
+  workspace_root?: string | null;
   head_node_id: string | null;
   status: string;
   created_at: number;
   updated_at: number;
+}
+
+interface RuntimeSettingRow {
+  key: string;
+  value: string;
+  updated_at: number;
+  updated_by: string;
 }
 
 interface NodeRow {
@@ -137,12 +145,20 @@ CREATE TABLE IF NOT EXISTS sessions (
   title TEXT,
   default_provider TEXT,
   default_model TEXT,
+  workspace_root TEXT,
   head_node_id TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner_uid);
+
+CREATE TABLE IF NOT EXISTS runtime_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS nodes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -246,6 +262,7 @@ function mapSession(row: SessionRow): SessionRecord {
     title: row.title,
     defaultProvider: row.default_provider,
     defaultModel: row.default_model,
+    workspaceRoot: row.workspace_root ?? null,
     headNodeId: row.head_node_id,
     status: row.status,
     createdAt: row.created_at,
@@ -323,10 +340,43 @@ export class HarnessStore {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.db.exec(SCHEMA_SQL);
+    const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'workspace_root')) {
+      this.db.exec('ALTER TABLE sessions ADD COLUMN workspace_root TEXT');
+    }
   }
 
   close(): void {
     this.db.close();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Runtime Settings (DB override tier)
+  // ---------------------------------------------------------------------------
+  getRuntimeSettings(): Record<string, unknown> {
+    const rows = this.db.prepare('SELECT * FROM runtime_settings').all() as RuntimeSettingRow[];
+    const out: Record<string, unknown> = {};
+    for (const row of rows) {
+      out[row.key] = safeParseJson<unknown>(row.value, null);
+    }
+    return out;
+  }
+
+  setRuntimeSettings(patch: Record<string, unknown>, updatedBy: string): Record<string, unknown> {
+    const now = Date.now();
+    const stmt = this.db.prepare(
+      `INSERT INTO runtime_settings (key, value, updated_at, updated_by)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    );
+    const tx = this.db.transaction(() => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) continue;
+        stmt.run(k, JSON.stringify(v), now, updatedBy);
+      }
+    });
+    tx();
+    return this.getRuntimeSettings();
   }
 
   // ---------------------------------------------------------------------------
@@ -557,19 +607,35 @@ export class HarnessStore {
     title?: string | null;
     defaultProvider?: string | null;
     defaultModel?: string | null;
+    workspaceRoot?: string | null;
   }): SessionRecord {
     const id = input.id ?? randomUUID();
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO sessions (id, owner_uid, title, default_provider, default_model, head_node_id, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, 'active', ?, ?)`
+        `INSERT INTO sessions (id, owner_uid, title, default_provider, default_model, workspace_root, head_node_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?)`
       )
-      .run(id, input.ownerUid, input.title ?? null, input.defaultProvider ?? null, input.defaultModel ?? null, now, now);
+      .run(
+        id,
+        input.ownerUid,
+        input.title ?? null,
+        input.defaultProvider ?? null,
+        input.defaultModel ?? null,
+        input.workspaceRoot ?? null,
+        now,
+        now
+      );
 
     const session = this.getSession(id);
     if (!session) throw new Error(`Failed to create session ${id}`);
     return session;
+  }
+
+  updateSessionWorkspace(id: string, workspaceRoot: string): void {
+    this.db
+      .prepare('UPDATE sessions SET workspace_root = ?, updated_at = ? WHERE id = ?')
+      .run(workspaceRoot, Date.now(), id);
   }
 
   getSession(id: string): SessionRecord | null {
@@ -950,16 +1016,9 @@ export class HarnessStore {
   }
 
   getSessionCostReport(sessionId: string, pricing: ProviderPricingMap = {}): SessionCostReport {
-    const defaultPricing: ProviderPricingMap = {
-      groq: { inputPer1M: 0.1, outputPer1M: 0.3 },
-      nim: { inputPer1M: 0.25, outputPer1M: 0.75 },
-      mock: { inputPer1M: 0, outputPer1M: 0 },
-      ...pricing,
-    };
-
     const nodes = this.getSessionNodes(sessionId);
     const estimateCost = (provider: string, tokensIn: number, tokensOut: number): number => {
-      const rates = defaultPricing[provider] ?? { inputPer1M: 0, outputPer1M: 0 };
+      const rates = pricing[provider] ?? { inputPer1M: 0, outputPer1M: 0 };
       const cost = (tokensIn / 1_000_000) * rates.inputPer1M + (tokensOut / 1_000_000) * rates.outputPer1M;
       return Number(cost.toFixed(8));
     };

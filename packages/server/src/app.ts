@@ -18,10 +18,9 @@ import { NimEmbeddingProvider, SkillIndex, SkillManager, SkillMatcher } from '@a
 import {
   AgentKernel,
   EventBus,
-  GroqProvider,
   MockProvider,
   ModelRouter,
-  NimProvider,
+  OpenAICompatibleProvider,
   PluginManager,
   ProviderRateTracker,
   ToolRegistry,
@@ -39,10 +38,13 @@ import {
   NameParamSchema,
   PostMessageSchema,
   ReplaySessionSchema,
+  RuntimeSettingsPatchSchema,
   TreeQuerySchema,
   UidParamSchema,
   UpdateUserAdminSchema,
+  applyRuntimeSettingsToConfig,
   loadConfigFromEnv,
+  maskHarnessConfig,
   type ServerRuntimeConfig,
 } from './config.js';
 
@@ -52,6 +54,13 @@ export interface BuildServerOptions {
   providers?: ModelProvider[];
   executor?: Executor;
   enablePluginWatcher?: boolean;
+  discoverModelsOnStartup?: boolean;
+}
+
+export interface ProviderDiscoveryInfo {
+  availableModels: string[];
+  validationStatus: 'unconfigured' | 'verified' | 'fallback' | 'unreachable';
+  warning?: string;
 }
 
 export interface HarnessApp {
@@ -63,6 +72,7 @@ export interface HarnessApp {
   skillManager: SkillManager;
   eventBus: EventBus;
   config: ServerRuntimeConfig;
+  refreshProviderModels: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -76,12 +86,18 @@ function validationError(reply: FastifyReply, err: unknown) {
 }
 
 export async function buildHarnessServer(options?: BuildServerOptions): Promise<HarnessApp> {
-  const config = options?.config ?? loadConfigFromEnv();
-  const workspaceRoot = path.resolve(config.paths.workspaceRoot);
+  const baseConfig = options?.config ?? loadConfigFromEnv();
+  const store = new HarnessStore(baseConfig.storage.dbPath);
+  const persistedSettings = store.getRuntimeSettings();
+  let config: ServerRuntimeConfig =
+    Object.keys(persistedSettings).length > 0
+      ? applyRuntimeSettingsToConfig(baseConfig, persistedSettings)
+      : baseConfig;
+
+  const workspaceRoot = path.resolve(config.paths.workspaceRoot || process.cwd());
   const pluginsDir = path.resolve(workspaceRoot, config.paths.pluginsDir);
   const skillsDir = path.resolve(workspaceRoot, config.paths.skillsDir);
 
-  const store = new HarnessStore(config.storage.dbPath);
   store.pruneAuditLogs(config.audit.retentionDays);
   const envFirebase = readFirebaseConfigFromEnv();
   const effectiveFirebase = config.auth.firebaseLoadedFromEnv
@@ -105,10 +121,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     verifier: options?.firebaseVerifier,
   });
 
-  const redactor = new SecretRedactor([
-    config.providers.groq.apiKey ?? '',
-    config.providers.nim.apiKey ?? '',
-  ]);
+  const redactor = new SecretRedactor(config.providers.map((p) => p.apiKey ?? ''));
   const sandbox = options?.executor
     ? { executor: options.executor, mode: options.executor.kind === 'docker' ? ('docker' as const) : ('local' as const) }
     : await createSandboxExecutor({
@@ -118,6 +131,8 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
           cpus: config.sandbox.cpus,
           memoryMb: config.sandbox.memoryMb,
           pidsLimit: config.sandbox.pidsLimit,
+          user: config.sandbox.user,
+          defaultMaxBufferBytes: config.sandbox.maxBufferBytes,
           workspaceMode: config.sandbox.workspaceMode,
         },
       });
@@ -131,11 +146,15 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
 
   const skillIndex = new SkillIndex();
   skillIndex.loadFromDirectory(skillsDir);
-  const nimEmbeddingProvider = config.providers.nim.apiKey
+  const embeddingEntry = config.providers.find(
+    (p) => p.id === config.skillMatching.embeddingProviderId && p.enabled && p.apiKey
+  );
+  const nimEmbeddingProvider = embeddingEntry?.apiKey
     ? new NimEmbeddingProvider({
-        apiKey: config.providers.nim.apiKey,
-        baseUrl: config.providers.nim.baseUrl,
+        apiKey: embeddingEntry.apiKey,
+        baseUrl: config.skillMatching.embeddingBaseUrl || embeddingEntry.baseUrl,
         model: config.skillMatching.embeddingModel,
+        timeoutMs: config.skillMatching.embeddingTimeoutMs,
       })
     : undefined;
   const skillMatcher = new SkillMatcher(nimEmbeddingProvider, {
@@ -172,33 +191,114 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     });
   }
 
-  const groqProvider = new GroqProvider({
-    apiKey: config.providers.groq.apiKey,
-    baseUrl: config.providers.groq.baseUrl,
-    model: config.providers.groq.model,
-    timeoutMs: config.providers.groq.timeoutMs,
-    rateTracker,
-  });
-  const nimProvider = new NimProvider({
-    apiKey: config.providers.nim.apiKey,
-    baseUrl: config.providers.nim.baseUrl,
-    model: config.providers.nim.model,
-    timeoutMs: config.providers.nim.timeoutMs,
-    rateTracker,
-  });
+  const buildRegistryProviders = (cfg: ServerRuntimeConfig): ModelProvider[] =>
+    cfg.providers.map((entry) => {
+      if (entry.kind === 'mock') {
+        const mock = new MockProvider({
+          name: entry.id,
+          defaultModel: entry.models[0] ?? 'mock-harness-v1',
+        });
+        mock.enabled = entry.enabled;
+        return mock;
+      }
+      return new OpenAICompatibleProvider({
+        name: entry.id,
+        label: entry.label,
+        baseUrl: entry.baseUrl,
+        apiKey: entry.apiKey,
+        defaultModel: entry.models[0]!,
+        models: entry.models,
+        roles: entry.roles,
+        enabled: entry.enabled,
+        timeoutMs: entry.timeoutMs,
+        rateTracker,
+      });
+    });
 
   const providerList: ModelProvider[] = options?.providers
     ? options.providers
-    : [
-        groqProvider,
-        nimProvider,
-        ...(config.providers.useMock ? [new MockProvider()] : []),
-      ];
+    : buildRegistryProviders(config);
 
-  const configuredProviders = providerList.filter((p) => p.isConfigured());
+  const providerDiscovery = new Map<string, ProviderDiscoveryInfo>();
+  for (const p of providerList) {
+    providerDiscovery.set(p.name, {
+      availableModels: [...(p.models ?? [p.defaultModel])],
+      validationStatus: p.isConfigured() ? 'unconfigured' : 'unconfigured',
+    });
+  }
+
+  const refreshProviderModels = async (): Promise<void> => {
+    await Promise.all(
+      providerList.map(async (p) => {
+        if (!p.isConfigured()) {
+          providerDiscovery.set(p.name, {
+            availableModels: [...(p.models ?? [p.defaultModel])],
+            validationStatus: 'unconfigured',
+          });
+          return;
+        }
+        if (!p.listModels) {
+          providerDiscovery.set(p.name, {
+            availableModels: [...(p.models ?? [p.defaultModel])],
+            validationStatus: 'verified',
+          });
+          return;
+        }
+        try {
+          const discovered = await p.listModels({ timeoutMs: 5_000 });
+          if (discovered.length === 0) {
+            providerDiscovery.set(p.name, {
+              availableModels: [...(p.models ?? [p.defaultModel])],
+              validationStatus: 'verified',
+            });
+            return;
+          }
+          if (discovered.includes(p.defaultModel)) {
+            providerDiscovery.set(p.name, {
+              availableModels: discovered,
+              validationStatus: 'verified',
+            });
+            return;
+          }
+          const candidateFallback = (p.models ?? []).find((m) => discovered.includes(m)) ?? discovered[0]!;
+          const oldModel = p.defaultModel;
+          p.setDefaultModel?.(candidateFallback);
+          const warning = `Configured model "${oldModel}" not found on provider "${p.name}"; falling back to "${candidateFallback}".`;
+          console.warn(`[WARN] ${warning}`);
+          store.appendAuditLog({
+            uid: 'system',
+            action: 'provider.model_fallback',
+            resource: `provider:${p.name}`,
+            result: 'warning',
+            details: { configuredModel: oldModel, fallbackModel: candidateFallback },
+          });
+          providerDiscovery.set(p.name, {
+            availableModels: discovered,
+            validationStatus: 'fallback',
+            warning,
+          });
+        } catch (err) {
+          const warning = `Model discovery failed for "${p.name}": ${err instanceof Error ? err.message : String(err)}`;
+          providerDiscovery.set(p.name, {
+            availableModels: [...(p.models ?? [p.defaultModel])],
+            validationStatus: 'unreachable',
+            warning,
+          });
+        }
+      })
+    );
+  };
+
+  const shouldDiscoverOnStartup =
+    options?.discoverModelsOnStartup ?? (!options?.providers && process.env.VITEST !== 'true');
+  if (shouldDiscoverOnStartup) {
+    await refreshProviderModels();
+  }
+
+  const configuredProviders = providerList.filter((p) => p.enabled !== false && p.isConfigured());
   if (configuredProviders.length === 0) {
     console.warn(
-      '[WARN] No model provider API keys configured (GROQ_API_KEY / NVIDIA_API_KEY). Agent runs will return an error unless MOCK_PROVIDER=true.'
+      '[WARN] No model provider API keys configured in registry. Agent runs will fail unless an enabled provider key or mock provider is configured.'
     );
   }
 
@@ -229,11 +329,12 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
   const sessionEventBuffers = new Map<string, RuntimeEvent[]>();
   const activeRunControllers = new Map<string, AbortController>();
 
+  const maxBuffered = config.limits.eventBufferSize ?? MAX_BUFFERED_EVENTS_PER_SESSION;
   const unsubscribeBuffer = eventBus.onEvent((ev) => {
     const buf = sessionEventBuffers.get(ev.sessionId) ?? [];
     buf.push(ev);
-    if (buf.length > MAX_BUFFERED_EVENTS_PER_SESSION) {
-      buf.splice(0, buf.length - MAX_BUFFERED_EVENTS_PER_SESSION);
+    if (buf.length > maxBuffered) {
+      buf.splice(0, buf.length - maxBuffered);
     }
     sessionEventBuffers.set(ev.sessionId, buf);
   });
@@ -280,6 +381,29 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     reply.code(status).send({ error: msg });
   });
 
+  const serializeProviderSummary = (p: ModelProvider, includeAdmin: boolean) => {
+    const disc = providerDiscovery.get(p.name);
+    return {
+      name: p.name,
+      id: p.name,
+      label: p.label ?? p.name,
+      model: p.defaultModel,
+      defaultModel: p.defaultModel,
+      models: p.models ?? [p.defaultModel],
+      roles: p.roles ?? [],
+      enabled: p.enabled !== false,
+      configured: p.isConfigured(),
+      validationStatus: disc?.validationStatus ?? 'unconfigured',
+      ...(disc?.warning ? { warning: disc.warning } : {}),
+      ...(includeAdmin
+        ? {
+            availableModels: disc?.availableModels ?? (p.models ?? [p.defaultModel]),
+            rateLimit: rateTracker.getState(p.name),
+          }
+        : {}),
+    };
+  };
+
   // ---------------------------------------------------------------------------
   // Health
   // ---------------------------------------------------------------------------
@@ -287,7 +411,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     status: 'ok',
     authDisabled: authService.isAuthDisabled,
     sandboxMode: sandbox.mode,
-    providers: providerList.map((p) => ({ name: p.name, configured: p.isConfigured() })),
+    providers: providerList.map((p) => serializeProviderSummary(p, false)),
   }));
 
   // ---------------------------------------------------------------------------
@@ -978,14 +1102,111 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
   fastify.get(
     '/providers',
     { preHandler: [authenticate(), requireRole('admin')] },
-    async () => {
+    async () => ({
+      providers: providerList.map((p) => serializeProviderSummary(p, true)),
+    })
+  );
+
+  fastify.post(
+    '/providers/refresh',
+    { preHandler: [authenticate(), requireRole('admin')] },
+    async (request) => {
+      await refreshProviderModels();
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'providers.refresh',
+        resource: 'providers',
+        ip: request.ip,
+        result: 'allowed',
+      });
       return {
-        providers: providerList.map((p) => ({
-          name: p.name,
-          model: p.defaultModel,
-          configured: p.isConfigured(),
-          rateLimit: rateTracker.getState(p.name),
-        })),
+        providers: providerList.map((p) => serializeProviderSummary(p, true)),
+      };
+    }
+  );
+
+  fastify.get(
+    '/config',
+    { preHandler: [authenticate(), requireRole('admin')] },
+    async () => ({
+      config: maskHarnessConfig(config),
+      providers: providerList.map((p) => serializeProviderSummary(p, true)),
+    })
+  );
+
+  fastify.patch(
+    '/admin/settings',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const parsed = RuntimeSettingsPatchSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+
+      const currentRuntime = store.getRuntimeSettings();
+      const mergedPatch: Record<string, unknown> = { ...currentRuntime };
+      if (parsed.data.limits) {
+        mergedPatch.limits = {
+          ...((currentRuntime.limits as Record<string, unknown> | undefined) ?? {}),
+          ...parsed.data.limits,
+        };
+      }
+      if (parsed.data.routing) {
+        mergedPatch.routing = {
+          ...((currentRuntime.routing as Record<string, unknown> | undefined) ?? {}),
+          ...parsed.data.routing,
+        };
+      }
+      if (parsed.data.agent) {
+        mergedPatch.agent = {
+          ...((currentRuntime.agent as Record<string, unknown> | undefined) ?? {}),
+          ...parsed.data.agent,
+        };
+      }
+      if (parsed.data.enabledProviders) {
+        mergedPatch.enabledProviders = {
+          ...((currentRuntime.enabledProviders as Record<string, boolean> | undefined) ?? {}),
+          ...parsed.data.enabledProviders,
+        };
+      }
+      if (parsed.data.defaultModels) {
+        mergedPatch.defaultModels = {
+          ...((currentRuntime.defaultModels as Record<string, string> | undefined) ?? {}),
+          ...parsed.data.defaultModels,
+        };
+      }
+
+      const nextConfig = applyRuntimeSettingsToConfig(baseConfig, mergedPatch);
+      store.setRuntimeSettings(mergedPatch, request.actor!.uid);
+      config = nextConfig;
+
+      router.updateRules(config.routing);
+      for (const p of providerList) {
+        const regEntry = config.providers.find((e) => e.id === p.name);
+        if (regEntry) {
+          p.setEnabled?.(regEntry.enabled);
+          p.enabled = regEntry.enabled;
+          if (regEntry.models[0]) {
+            p.setDefaultModel?.(regEntry.models[0]);
+          }
+        }
+      }
+      kernel.updateConfig({
+        maxSteps: config.limits.maxSteps,
+        runTokenBudget: config.limits.runTokenBudget,
+        dailyTokenBudget: config.limits.dailyTokenBudget,
+      });
+
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'settings.update',
+        resource: 'runtime_settings',
+        ip: request.ip,
+        result: 'allowed',
+        details: { updatedKeys: Object.keys(parsed.data) },
+      });
+
+      return {
+        config: maskHarnessConfig(config),
+        providers: providerList.map((p) => serializeProviderSummary(p, true)),
       };
     }
   );
@@ -1046,7 +1267,10 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     pluginManager,
     skillManager,
     eventBus,
-    config,
+    get config() {
+      return config;
+    },
+    refreshProviderModels,
     close,
   };
 }

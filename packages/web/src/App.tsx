@@ -27,6 +27,7 @@ import {
   fetchCostReport,
   fetchHealth,
   fetchMe,
+  fetchProviders,
   fetchTree,
   forkSessionNode,
   importSessionBundle,
@@ -61,6 +62,7 @@ import type {
   DagNodeDto,
   ForkOverridesDto,
   HealthResponse,
+  ProviderStatusDto,
   SessionCostReportDto,
   SessionInfo,
 } from './types.js';
@@ -129,6 +131,7 @@ export function App() {
   const [showRealAuthHelp, setShowRealAuthHelp] = useState(false);
 
   const [actor, setActor] = useState<ActorProfile | null>(null);
+  const [adminProviders, setAdminProviders] = useState<ProviderStatusDto[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [mintedApiKey, setMintedApiKey] = useState<string | null>(null);
 
@@ -242,6 +245,12 @@ export function App() {
       setSessions(list);
       if (list.length > 0 && !activeSessionId) {
         setActiveSessionId(list[0]!.id);
+      }
+      if (me.role === 'admin') {
+        const provs = await fetchProviders(baseUrl, token).catch(() => []);
+        setAdminProviders(Array.isArray(provs) ? provs : []);
+      } else {
+        setAdminProviders([]);
       }
       return me;
     } catch (err) {
@@ -574,6 +583,27 @@ export function App() {
     }
   };
 
+  const providerCatalog = useMemo(() => {
+    if (Array.isArray(adminProviders) && adminProviders.length > 0) {
+      return adminProviders.map((p) => ({
+        id: p.id ?? p.name,
+        label: p.label ?? p.name,
+        configured: p.configured,
+        enabled: p.enabled !== false,
+        defaultModel: p.defaultModel ?? p.model,
+        warning: p.warning,
+      }));
+    }
+    return (Array.isArray(health?.providers) ? health.providers : []).map((p) => ({
+      id: p.id ?? p.name,
+      label: p.label ?? p.name,
+      configured: p.configured,
+      enabled: p.enabled !== false,
+      defaultModel: p.defaultModel ?? p.model ?? '',
+      warning: p.warning,
+    }));
+  }, [adminProviders, health?.providers]);
+
   if (!authConfigLoaded && (route.page === 'studio' || route.page === 'unknown')) {
     return (
       <div className="login-page">
@@ -785,6 +815,7 @@ export function App() {
             baseUrl={baseUrl}
             token={resolvedFirebaseToken || manualToken || undefined}
             role={actor?.role ?? 'viewer'}
+            onProvidersChanged={setAdminProviders}
           />
         </main>
       ) : (
@@ -925,10 +956,14 @@ export function App() {
             <section className="sidebar-card">
               <h4>Providers</h4>
               <div className="provider-pills">
-                {(health?.providers ?? []).map((p) => (
-                  <span key={p.name} className={`provider-badge ${p.configured ? 'is-on' : 'is-off'}`}>
+                {providerCatalog.map((p) => (
+                  <span
+                    key={p.id}
+                    className={`provider-badge ${p.configured ? 'is-on' : 'is-off'}`}
+                    title={p.warning || `${p.label}${p.defaultModel ? ` (${p.defaultModel})` : ''}`}
+                  >
                     <Cpu size={11} />
-                    {p.name}: {p.configured ? 'ready' : 'off'}
+                    {p.label}: {p.configured ? 'ready' : p.enabled ? 'off' : 'disabled'}
                   </span>
                 ))}
               </div>
@@ -1001,9 +1036,11 @@ export function App() {
                   className="provider-select"
                 >
                   <option value="">Auto Router</option>
-                  <option value="groq">Groq</option>
-                  <option value="nim">NVIDIA NIM</option>
-                  <option value="mock">MockProvider</option>
+                  {providerCatalog.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
                 </select>
                 <textarea
                   rows={1}
@@ -1082,6 +1119,7 @@ export function App() {
 
       <ForkDialog
         anchorNode={forkAnchor}
+        providers={providerCatalog}
         onClose={() => setForkAnchor(null)}
         onSubmit={handleForkSubmit}
       />
