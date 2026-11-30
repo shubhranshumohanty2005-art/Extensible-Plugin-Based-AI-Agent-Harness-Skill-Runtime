@@ -2,6 +2,23 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.4] - 2026-11-30
+
+### Licensing Attribution, Linux DinD Sandbox Fix & Publish Checklist
+
+### Changed
+- **License & Package Attribution (`LICENSE`, `package.json`, `packages/*/package.json`)**:
+  - Updated copyright holder in `LICENSE` to `Shubhranshu Mohanty` (MIT, 2026) and added matching `"author"` and `"license"` fields across root and workspace package manifests.
+- **POSIX Docker-in-Docker & Container Readability (`packages/sandbox`, `README.md`)**:
+  - Fixed `DockerExecutor` (`makeTreeReadableByContainer`) and `docker.test.ts` workspace directory permissions (`0755` / `0644` on POSIX) so non-root container UID `65534:65534` traverses ephemeral CoW and RO workspace mounts on Linux without `EACCES`.
+  - Verified full `68/68` test suite (`REQUIRE_DOCKER=1`, zero skips) inside `node:22-bookworm` with `/var/run/docker.sock` and a shared host `TMPDIR`, and documented DinD requirements in `README.md`.
+
+### Added
+- **First-Publish Runbook & Placeholder Utility (`docs/PUBLISH-CHECKLIST.md`, `scripts/replace-placeholders.mjs`)**:
+  - Added ordered pre-publish checklist targeting `shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime` plus `--dry-run`-capable placeholder replacer script.
+
+---
+
 ## [1.1.3] - 2026-11-30
 
 ### Linux Verification, SHA-Pinned CI, Actionlint & Publish Metadata
