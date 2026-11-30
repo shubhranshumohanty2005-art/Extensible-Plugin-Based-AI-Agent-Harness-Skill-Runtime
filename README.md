@@ -78,7 +78,9 @@ scripts/
 
 ### 1. Clone, Install, and Verify (Cross-Platform)
 
-Requires **Node.js 20+**, **pnpm 12+**, and optionally **Docker Desktop / Docker Engine** (for hardened container tests and sandboxing):
+Requires **Node.js >= 22.0.0** (Node `22` LTS is tested in CI and Docker; matching `engines.node` in `package.json`), **pnpm `12.23.0`** (`>= 12.0.0`, declared via `packageManager` in `package.json`), and optionally **Docker Desktop / Docker Engine** (for hardened container tests and sandboxing):
+
+> **Linux Container / Docker-in-Docker Note**: Running `./run.sh check` inside a plain Linux container without a mounted `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests in `docker.test.ts` and `app.test.ts` unless a Docker daemon is reachable. When Docker Engine *is* reachable (host Linux/macOS/Windows or CI `ubuntu-latest`), `run.sh check` / `run.bat check` automatically export `REQUIRE_DOCKER=1` so container tests are mandatory.
 
 ```bash
 git clone <your-repo-url> agent-harness
