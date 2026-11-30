@@ -72,15 +72,14 @@ export function getFirebaseApp(): FirebaseApp {
     cachedApp = existing[0];
     return cachedApp;
   }
-  const effectiveConfig =
-    runtimeEmulatorHost && !hasFirebaseWebConfig()
-      ? {
-          ...firebaseConfig,
-          apiKey: firebaseConfig.apiKey || 'emulator-fake-api-key',
-          appId: firebaseConfig.appId || '1:0:web:emulator',
-          projectId: runtimeProjectId || firebaseConfig.projectId,
-        }
-      : firebaseConfig;
+  const effectiveConfig = runtimeEmulatorHost
+    ? {
+        ...firebaseConfig,
+        apiKey: firebaseConfig.apiKey || 'emulator-fake-api-key',
+        appId: firebaseConfig.appId || '1:0:web:emulator',
+        projectId: runtimeProjectId || firebaseConfig.projectId || 'demo-agent-harness',
+      }
+    : firebaseConfig;
   cachedApp = initializeApp(effectiveConfig);
   return cachedApp;
 }

@@ -844,6 +844,15 @@ export class AgentKernel {
               name: call.name,
               result: { finished: true },
             });
+            if (summaryText && !afterModelPayload.text.trim()) {
+              this.eventBus.emitEvent({
+                type: 'text_delta',
+                sessionId,
+                runId,
+                timestamp: Date.now(),
+                text: summaryText,
+              });
+            }
             finalText = summaryText;
             finishCalled = true;
             break;

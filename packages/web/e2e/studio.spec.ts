@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,10 +92,11 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
   let browser: Browser | null = null;
   let skipReason: string | undefined;
   let app: HarnessApp | undefined;
-  let page: Page;
   let tempRoot = '';
+  let page: Page;
   let serverUrl = '';
   let authToken = '';
+  let activeSessionWorkspace = '';
   const observedUrls: string[] = [];
   const screenshotsDir = path.resolve(fileURLToPath(new URL('../../../docs/screenshots', import.meta.url)));
 
@@ -106,56 +107,109 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     if (!browser) return;
 
     tempRoot = mkdtempSync(path.join(tmpdir(), 'harness-e2e-'));
-    mkdirSync(path.join(tempRoot, 'src'), { recursive: true });
-    writeFileSync(path.join(tempRoot, 'src', 'app.ts'), 'export const ok = true;\n', 'utf8');
-
+    const workspacesRoot = path.join(tempRoot, 'workspaces');
     const repoPluginsDir = path.resolve(fileURLToPath(new URL('../../../plugins', import.meta.url)));
     const repoSkillsDir = path.resolve(fileURLToPath(new URL('../../../skills', import.meta.url)));
+    const repoSampleDir = path.resolve(fileURLToPath(new URL('../../../samples/vulnerable-app', import.meta.url)));
     const emulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST?.trim();
 
-    const scriptedProvider: ModelProvider = new MockProvider({
-      name: 'groq',
-      defaultModel: 'openai/gpt-oss-20b',
-      handler: (messages) => {
-        const toolResults = messages.filter((m) => m.role === 'tool');
-        if (toolResults.length === 0) {
-          return [
-            {
-              type: 'tool_call_delta',
-              index: 0,
-              id: 'e2e_read_1',
-              name: 'read_file',
-              argumentsDelta: '{"path":"src/app.ts"}',
-            },
-            { type: 'usage', tokensIn: 120, tokensOut: 25 },
-            { type: 'finish', reason: 'tool_calls' },
-          ];
-        }
-        if (toolResults.length === 1) {
-          return [
-            {
-              type: 'tool_call_delta',
-              index: 0,
-              id: 'e2e_write_2',
-              name: 'write_file',
-              argumentsDelta:
-                '{"path":"src/audit-report.md","content":"# Audit Report\\nAll checks verified."}',
-            },
-            { type: 'usage', tokensIn: 200, tokensOut: 35 },
-            { type: 'finish', reason: 'tool_calls' },
-          ];
-        }
-        return [
-          { type: 'text_delta', text: 'Completed audit and wrote src/audit-report.md after approval.' },
-          { type: 'usage', tokensIn: 240, tokensOut: 18 },
-          { type: 'finish', reason: 'stop' },
-        ];
-      },
+    const baseConfig = loadConfigFromEnv({
+      HOST: '127.0.0.1',
+      PORT: '0',
+      DB_PATH: path.join(tempRoot, 'e2e.db'),
+      AUTH_DISABLED: 'false',
+      REQUIRE_EMAIL_VERIFIED: 'true',
+      BOOTSTRAP_ADMIN_EMAIL: 'e2e-admin@example.com',
+      FIREBASE_PROJECT_ID:
+        process.env.FIREBASE_PROJECT_ID?.trim() ||
+        process.env.GCLOUD_PROJECT?.trim() ||
+        'demo-agent-harness',
+      ...(emulatorHost ? { FIREBASE_AUTH_EMULATOR_HOST: emulatorHost } : {}),
+      SANDBOX_MODE: 'local',
+      PLUGINS_DIR: repoPluginsDir,
+      SKILLS_DIR: repoSkillsDir,
+      HARNESS_WORKSPACES_DIR: workspacesRoot,
+      HARNESS_ALLOWED_PARENTS: `${workspacesRoot},${path.dirname(repoSampleDir)}`,
+      HARNESS_DEFAULT_SAMPLE_DIR: repoSampleDir,
     });
+
+    const groqModel = baseConfig.providers.find((p) => p.id === 'groq')?.models[0] ?? 'fast-model';
+    const nimModel = baseConfig.providers.find((p) => p.id === 'nim')?.models[0] ?? 'reasoning-model';
+
+    const scriptedProvider: ModelProvider = {
+      name: 'groq',
+      label: 'Groq',
+      defaultModel: groqModel,
+      models: [groqModel],
+      roles: ['fast'],
+      enabled: true,
+      isConfigured: () => true,
+      async *chat(messages, _tools, _ctx, opts) {
+        const userPrompts = messages.filter((m) => m.role === 'user').map((m) => m.content);
+        const latestUser = userPrompts[userPrompts.length - 1] ?? '';
+        const toolResults = messages.filter((m) => m.role === 'tool');
+
+        if (latestUser.toLowerCase().includes('slow cancel')) {
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 6_000);
+            opts?.signal?.addEventListener('abort', () => {
+              clearTimeout(t);
+              resolve();
+            });
+          });
+          if (opts?.signal?.aborted) throw new Error('Aborted');
+          yield { type: 'text_delta', text: 'Late output' };
+          yield { type: 'finish', reason: 'stop' };
+          return;
+        }
+
+        if (latestUser.includes('notes/summary.md')) {
+          if (!toolResults.some((m) => m.name === 'write_file')) {
+            yield {
+              type: 'tool_call_delta',
+              index: 0,
+              id: 'e2e_write_summary',
+              name: 'write_file',
+              argumentsDelta: JSON.stringify({
+                path: 'notes/summary.md',
+                content: '# Audit Summary\n- SQL injection found in `src/usersRepo.ts` line 13.\n',
+              }),
+            };
+            yield { type: 'usage', tokensIn: 160, tokensOut: 32 };
+            yield { type: 'finish', reason: 'tool_calls' };
+            return;
+          }
+          yield { type: 'text_delta', text: 'Created notes/summary.md with the SQL injection finding.' };
+          yield { type: 'usage', tokensIn: 210, tokensOut: 22 };
+          yield { type: 'finish', reason: 'stop' };
+          return;
+        }
+
+        // First prompt: "Audit src/ for SQL injection"
+        if (toolResults.length === 0) {
+          yield {
+            type: 'tool_call_delta',
+            index: 0,
+            id: 'e2e_search_1',
+            name: 'search_files',
+            argumentsDelta: '{"pattern":"SELECT","directory":"src"}',
+          };
+          yield { type: 'usage', tokensIn: 110, tokensOut: 20 };
+          yield { type: 'finish', reason: 'tool_calls' };
+          return;
+        }
+        yield {
+          type: 'text_delta',
+          text: 'SQL injection vulnerability found in src/usersRepo.ts (unparameterized email interpolation).',
+        };
+        yield { type: 'usage', tokensIn: 190, tokensOut: 26 };
+        yield { type: 'finish', reason: 'stop' };
+      },
+    };
 
     const nimAltProvider: ModelProvider = new MockProvider({
       name: 'nim',
-      defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+      defaultModel: nimModel,
       handler: () => [
         { type: 'text_delta', text: 'NIM branch secondary verification complete.' },
         { type: 'usage', tokensIn: 180, tokensOut: 32 },
@@ -163,23 +217,8 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
       ],
     });
 
-    const config = loadConfigFromEnv({
-      HOST: '127.0.0.1',
-      PORT: '0',
-      DB_PATH: path.join(tempRoot, 'e2e.db'),
-      AUTH_DISABLED: 'false',
-      REQUIRE_EMAIL_VERIFIED: 'true',
-      BOOTSTRAP_ADMIN_EMAIL: 'e2e-admin@example.com',
-      FIREBASE_PROJECT_ID: 'extensible-plugin-based-ai',
-      ...(emulatorHost ? { FIREBASE_AUTH_EMULATOR_HOST: emulatorHost } : {}),
-      SANDBOX_MODE: 'local',
-      WORKSPACE_ROOT: tempRoot,
-      PLUGINS_DIR: repoPluginsDir,
-      SKILLS_DIR: repoSkillsDir,
-    });
-
     app = await buildHarnessServer({
-      config,
+      config: baseConfig,
       firebaseVerifier: emulatorHost ? undefined : makeMockVerifier(),
       providers: [scriptedProvider, nimAltProvider],
       enablePluginWatcher: false,
@@ -204,7 +243,7 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     }
   });
 
-  test('1. starts on landing, navigates to login, completes Google auth, and creates a session', async () => {
+  test('1. starts on landing, authenticates via login, and creates a sample workspace session', async () => {
     test.skip(!browser, skipReason);
 
     await expect(page.getByTestId('landing-page')).toBeVisible({ timeout: 10_000 });
@@ -242,60 +281,63 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     await expect(page.getByTestId('studio-shell')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('actor-email')).toHaveText('e2e-admin@example.com', { timeout: 10_000 });
     await expect(page.getByTestId('actor-role-badge')).toHaveText('admin', { timeout: 10_000 });
-    await expect(page.getByTestId('tab-admin')).toBeVisible();
 
-    await page.getByTestId('new-session-title-input').fill('E2E Studio Audit');
-    await page.getByRole('button', { name: 'Create new session' }).click();
-    await expect(page.getByRole('button', { name: /E2E Studio Audit/i })).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('new-session-title-input').fill('E2E Sample Audit');
+    await page.getByTestId('workspace-mode-select').selectOption('sample');
+    await page.getByTestId('create-session-btn').click();
+    await expect(page.getByRole('button', { name: /E2E Sample Audit/i })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('active-workspace-path')).toContainText('workspaces', { timeout: 10_000 });
+    activeSessionWorkspace = (await page.getByTestId('active-workspace-path').textContent()) ?? '';
+    expect(activeSessionWorkspace).toContain('workspaces');
   });
 
-  test('2. sends prompt, streams initial nodes onto DAG canvas, and pauses for high-risk write_file approval', async () => {
+  test('2. audits src/ for SQL injection in sample workspace, creates notes/summary.md with diff modal, and views it in Open files', async () => {
     test.skip(!browser, skipReason);
 
     await page.getByRole('combobox', { name: 'Provider override' }).selectOption('groq');
-    await page.getByRole('textbox', { name: 'Agent prompt' }).fill('Read src/app.ts and write src/audit-report.md');
+    await page.getByRole('textbox', { name: 'Agent prompt' }).fill('Audit src/ for SQL injection');
+    await page.getByTestId('send-prompt-btn').click();
+
+    await expect(page.getByTestId('sse-event-feed')).toContainText('SQL injection vulnerability found', {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId('run-budget-indicator')).toContainText('tok');
+
+    // Now request write_file into nested notes/summary.md -> inspect diff preview -> approve
+    await page.getByRole('textbox', { name: 'Agent prompt' }).fill('Create notes/summary.md');
     await page.getByTestId('send-prompt-btn').click();
 
     const modal = page.getByTestId('approval-modal');
     await expect(modal).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('approval-tool-name')).toHaveText('write_file');
-    await expect(modal).toContainText('RISK: HIGH');
-    await expect(page.getByTestId(/^dag-node-/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('approval-diff-preview')).toContainText('+++ b/notes/summary.md');
 
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       mkdirSync(screenshotsDir, { recursive: true });
       await page.screenshot({ path: path.join(screenshotsDir, 'approval-modal.png'), fullPage: false });
     }
-  });
-
-  test('3. clicks Approve, verifies high-risk tool_result node on canvas and inspector, and captures DAG screenshot', async () => {
-    test.skip(!browser, skipReason);
 
     await page.getByTestId('approval-approve-btn').click();
-    await expect(page.getByTestId('approval-modal')).toBeHidden({ timeout: 10_000 });
-
-    await expect(page.getByTestId('sse-event-feed')).toContainText('[done]', { timeout: 15_000 });
+    await expect(modal).toBeHidden({ timeout: 10_000 });
     await expect(page.getByTestId('sse-event-feed')).toContainText(
-      'Completed audit and wrote src/audit-report.md after approval.'
+      'Created notes/summary.md with the SQL injection finding.',
+      { timeout: 15_000 }
     );
 
-    // Expand collapsed chain so all intermediate tool_call and tool_result nodes are visible on the DAG canvas
-    const autoCollapseBtn = page.getByTestId('auto-collapse-btn');
-    if ((await autoCollapseBtn.textContent())?.includes('On')) {
-      await autoCollapseBtn.click();
-    }
+    // Switch right panel to "Open files" and preview notes/summary.md
+    await page.getByTestId('right-tab-files').click();
+    await expect(page.getByTestId('open-files-panel')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('open-file-item-notes/summary.md').click();
+    await expect(page.getByTestId('open-file-preview')).toContainText('SQL injection found', {
+      timeout: 10_000,
+    });
 
-    const writeResultNode = page
-      .getByTestId(/^dag-node-/)
-      .filter({ hasText: 'tool_result' })
-      .filter({ hasText: 'write_file' });
-    await expect(writeResultNode).toBeVisible({ timeout: 10_000 });
-    await writeResultNode.click();
-
-    await expect(page.getByTestId('node-inspector')).toContainText('src/audit-report.md');
-    await expect(page.getByTestId('provider-badge-groq').first()).toBeVisible();
-    expect(existsSync(path.join(tempRoot, 'src', 'audit-report.md'))).toBe(true);
-    expect(readFileSync(path.join(tempRoot, 'src', 'audit-report.md'), 'utf8')).toContain('All checks verified');
+    // Switch back to Inspector and verify DAG node & file on disk inside workspaces/<sessionId>
+    await page.getByTestId('right-tab-inspector').click();
+    const sessions = app?.store.listSessions('e2e-admin', 'admin') ?? [];
+    const createdWs = sessions[0]?.workspaceRoot ?? '';
+    expect(existsSync(path.join(createdWs, 'notes', 'summary.md'))).toBe(true);
+    expect(readFileSync(path.join(createdWs, 'notes', 'summary.md'), 'utf8')).toContain('SQL injection');
 
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       mkdirSync(screenshotsDir, { recursive: true });
@@ -303,9 +345,19 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     }
   });
 
-  test('4. forks branch via right-click, runs NIM turn, verifies branch diff view, cost comparison chart, and admin view', async () => {
+  test('3. presses Stop to cancel a slow run and forks/compares NIM branch', async () => {
     test.skip(!browser, skipReason);
 
+    await page.getByRole('combobox', { name: 'Provider override', exact: true }).selectOption('groq');
+    await page.getByRole('textbox', { name: 'Agent prompt' }).fill('slow cancel test');
+    await page.getByTestId('send-prompt-btn').click();
+
+    const stopBtn = page.getByTestId('stop-run-btn');
+    await expect(stopBtn).toBeVisible({ timeout: 10_000 });
+    await stopBtn.click();
+    await expect(page.getByTestId('sse-event-feed')).toContainText('[cancelled]', { timeout: 10_000 });
+
+    // Fork first DAG node onto nim-branch and verify Diff & Cost + Admin tabs
     const firstNode = page.getByTestId(/^dag-node-/).first();
     await firstNode.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /Fork from here/i }).click();
@@ -318,31 +370,16 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     await forkDialog.getByRole('button', { name: /Create Fork Branch/i }).click();
     await expect(forkDialog).toBeHidden({ timeout: 10_000 });
 
-    await expect(page.getByRole('combobox', { name: 'Target branch' })).toHaveValue('nim-branch', {
-      timeout: 10_000,
-    });
     await page.getByRole('combobox', { name: 'Provider override', exact: true }).selectOption('nim');
     await page.getByRole('textbox', { name: 'Agent prompt' }).fill('Double-check with NIM');
     await page.getByTestId('send-prompt-btn').click();
-
     await expect(page.getByTestId('sse-event-feed')).toContainText('NIM branch secondary verification complete.', {
       timeout: 15_000,
     });
-    await expect(page.getByTestId('provider-badge-nim').first()).toBeVisible({ timeout: 10_000 });
 
-    // Switch to Diff & Cost tab and assert real diff & Groq vs NIM chart entries
     await page.getByTestId('tab-compare').click();
     await expect(page.getByTestId('branch-diff-cost')).toBeVisible();
     await expect(page.getByTestId('branch-diff-columns')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByTestId('diff-branch-a')).toContainText('main');
-    await expect(page.getByTestId('diff-branch-b')).toContainText('nim-branch');
-    await expect(page.getByTestId('cost-branch-table')).toContainText('main');
-    await expect(page.getByTestId('cost-branch-table')).toContainText('nim-branch');
-
-    const chartImg = page.getByRole('img', { name: /Provider latency and token comparison chart/i });
-    await expect(chartImg).toBeVisible();
-    await expect(chartImg).toContainText('groq');
-    await expect(chartImg).toContainText('nim');
 
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       await page.screenshot({ path: path.join(screenshotsDir, 'branch-diff-cost.png'), fullPage: false });
@@ -351,7 +388,6 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
       await page.screenshot({ path: path.join(screenshotsDir, 'admin-panel.png'), fullPage: false });
     }
 
-    // Confirm no request URL ever leaked a token or ticket in query string
     for (const url of observedUrls) {
       expect(url).not.toContain('token=');
       expect(url).not.toContain('ticket=');

@@ -51,6 +51,7 @@ export const ProviderRegistryEntrySchema = z.object({
     message: 'baseUrl must start with http://, https://, or mock://',
   }),
   apiKeyEnv: z.string().default(''),
+  apiKey: z.string().optional(),
   models: z.array(z.string().min(1)).min(1),
   roles: z.array(z.enum(['fast', 'reasoning', 'general'])).default(['general']),
   timeoutMs: z.number().int().positive().max(300_000).default(30_000),
@@ -359,7 +360,8 @@ export function loadConfigFromEnv(
     envProviders.splice(0, envProviders.length, ...merged);
   }
 
-  const allowedParentsRaw = env.WORKSPACE_ALLOWED_PARENTS?.trim();
+  const allowedParentsRaw =
+    env.HARNESS_ALLOWED_PARENTS?.trim() || env.WORKSPACE_ALLOWED_PARENTS?.trim();
   const allowedParents = allowedParentsRaw
     ? allowedParentsRaw.split(',').map((s) => s.trim()).filter(Boolean)
     : ['./workspaces', './samples'];
@@ -461,9 +463,10 @@ export function loadConfigFromEnv(
       workspaceMode: env.DOCKER_SANDBOX_WORKSPACE_MODE === 'cow' ? 'cow' : 'ro',
     },
     workspace: {
-      workspacesDir: env.WORKSPACES_DIR?.trim() || './workspaces',
+      workspacesDir: env.HARNESS_WORKSPACES_DIR?.trim() || env.WORKSPACES_DIR?.trim() || './workspaces',
       allowedParents,
-      defaultSampleDir: env.DEFAULT_SAMPLE_DIR?.trim() || './samples/vulnerable-app',
+      defaultSampleDir:
+        env.HARNESS_DEFAULT_SAMPLE_DIR?.trim() || env.DEFAULT_SAMPLE_DIR?.trim() || './samples/vulnerable-app',
     },
     audit: {
       retentionDays: parseStrictInt(env.AUDIT_RETENTION_DAYS, 90),
@@ -507,7 +510,7 @@ export function loadConfigFromEnv(
 
   const resolvedProviders: ResolvedProviderEntry[] = parsed.data.providers.map((entry) => ({
     ...entry,
-    apiKey: entry.apiKeyEnv ? env[entry.apiKeyEnv]?.trim() || undefined : undefined,
+    apiKey: (entry.apiKeyEnv ? env[entry.apiKeyEnv]?.trim() : undefined) || entry.apiKey?.trim() || undefined,
   }));
 
   const pricing: Record<string, { inputPer1M: number; outputPer1M: number }> = {};

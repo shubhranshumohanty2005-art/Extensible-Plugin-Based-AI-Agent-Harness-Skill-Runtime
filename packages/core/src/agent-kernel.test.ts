@@ -349,4 +349,255 @@ describe('Core Kernel, Router & Streaming Tool Assembly', () => {
     const taintLogs = store.queryAuditLogs({ action: 'policy.prompt_injection_taint' });
     expect(taintLogs.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('detects repeated identical tool loops, emits loop_detected, and forces a final summary', async () => {
+    const bus = new EventBus();
+    const registry = new ToolRegistry();
+    const policy = new PolicyInterceptor(workspaceRoot);
+    const skills = new SkillManager();
+    const events: RuntimeEvent[] = [];
+    bus.onEvent((e) => events.push(e));
+
+    registry.register({
+      name: 'list_dir',
+      description: 'List dir',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+      riskLevel: 'low',
+      pluginName: 'fs-tools',
+      permissions: { filesystem: ['read:${workspace}/**'], network: [], shell: [] },
+      execute: async () => ({ entries: [{ name: 'src', type: 'dir' }] }),
+    });
+
+    const mock = new MockProvider({
+      handler: (_messages, tools) => {
+        if (tools.length === 0) {
+          return [
+            { type: 'text_delta', text: 'Forced summary after loop detection.' },
+            { type: 'usage', tokensIn: 10, tokensOut: 8 },
+            { type: 'finish', reason: 'stop' },
+          ];
+        }
+        return [
+          {
+            type: 'tool_call_delta',
+            index: 0,
+            id: `loop_${Date.now()}`,
+            name: 'list_dir',
+            argumentsDelta: '{"path":"."}',
+          },
+          { type: 'usage', tokensIn: 15, tokensOut: 6 },
+          { type: 'finish', reason: 'tool_calls' },
+        ];
+      },
+    });
+
+    const kernel = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [mock], eventBus: bus }),
+      registry,
+      eventBus: bus,
+      policy,
+      skills,
+      config: {
+        maxSteps: 10,
+        runTokenBudget: 20_000,
+        dailyTokenBudget: 50_000,
+        workspaceRoot,
+        loopIdenticalThreshold: 3,
+      },
+    });
+
+    const session = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    const result = await kernel.run({
+      sessionId: session.id,
+      prompt: 'Inspect files',
+      actor: { uid: 'u1', email: 'u1@example.com', role: 'user', via: 'firebase' },
+    });
+
+    expect(result.state).toBe('DONE');
+    expect(result.finalText).toBe('Forced summary after loop detection.');
+    expect(events.some((e) => e.type === 'loop_detected')).toBe(true);
+  });
+
+  it('truncates oversized tool output, emits 80% budget warning, and returns partial result when budget exceeded', async () => {
+    const bus = new EventBus();
+    const registry = new ToolRegistry();
+    const policy = new PolicyInterceptor(workspaceRoot);
+    const skills = new SkillManager();
+    const events: RuntimeEvent[] = [];
+    bus.onEvent((e) => events.push(e));
+    let observedToolContent = '';
+
+    registry.register({
+      name: 'read_file',
+      description: 'Read huge file',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      riskLevel: 'low',
+      pluginName: 'fs-tools',
+      permissions: { filesystem: ['read:${workspace}/**'], network: [], shell: [] },
+      execute: async () => 'A'.repeat(2500),
+    });
+
+    const mock = new MockProvider({
+      handler: (messages) => {
+        const toolMsgs = messages.filter((m) => m.role === 'tool');
+        if (toolMsgs.length === 0) {
+          return [
+            { type: 'text_delta', text: 'Checking file first.' },
+            { type: 'tool_call_delta', index: 0, id: 't1', name: 'read_file', argumentsDelta: '{"path":"big.txt"}' },
+            { type: 'usage', tokensIn: 70, tokensOut: 15 },
+            { type: 'finish', reason: 'tool_calls' },
+          ];
+        }
+        observedToolContent = toolMsgs[0]!.content;
+        return [
+          { type: 'text_delta', text: 'Found huge content.' },
+          { type: 'tool_call_delta', index: 0, id: 't2', name: 'read_file', argumentsDelta: '{"path":"big2.txt"}' },
+          { type: 'usage', tokensIn: 50, tokensOut: 15 },
+          { type: 'finish', reason: 'tool_calls' },
+        ];
+      },
+    });
+
+    const kernel = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [mock], eventBus: bus }),
+      registry,
+      eventBus: bus,
+      policy,
+      skills,
+      config: {
+        maxSteps: 8,
+        runTokenBudget: 100,
+        dailyTokenBudget: 50_000,
+        workspaceRoot,
+        maxToolOutputChars: 300,
+        budgetWarnRatio: 0.8,
+      },
+    });
+
+    const session = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    const result = await kernel.run({
+      sessionId: session.id,
+      prompt: 'Audit big files',
+      actor: { uid: 'u1', email: 'u1@example.com', role: 'user', via: 'firebase' },
+    });
+
+    expect(observedToolContent).toContain('[truncated');
+    expect(events.some((e) => e.type === 'budget_update' && Boolean(e.warning))).toBe(true);
+    expect(result.state).toBe('DONE');
+    expect(result.finalText).toContain('Found huge content.');
+    expect(result.finalText).toContain('run token budget reached');
+  });
+
+  it('supports AbortSignal cancellation, STALLED detection, finish tool, and write_file diff previews', async () => {
+    const bus = new EventBus();
+    const registry = new ToolRegistry();
+    const policy = new PolicyInterceptor(workspaceRoot);
+    const skills = new SkillManager();
+    const events: RuntimeEvent[] = [];
+    bus.onEvent((e) => events.push(e));
+
+    // 1. Test STALLED + CANCELLED on slow provider
+    const abortCtrl = new AbortController();
+    const slowProvider: ModelProvider = {
+      name: 'mock',
+      defaultModel: 'slow-1',
+      isConfigured: () => true,
+      async *chat(_msgs, _tools, _ctx, opts): AsyncIterable<ModelChunk> {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 250);
+          opts?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+        if (opts?.signal?.aborted) {
+          throw new Error('Aborted');
+        }
+        yield { type: 'text_delta', text: 'late' };
+        yield { type: 'finish', reason: 'stop' };
+      },
+    };
+
+    const kernel = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [slowProvider], rules: { maxRetriesPerProvider: 0 }, eventBus: bus }),
+      registry,
+      eventBus: bus,
+      policy,
+      skills,
+      config: {
+        maxSteps: 4,
+        runTokenBudget: 10_000,
+        dailyTokenBudget: 50_000,
+        workspaceRoot,
+        stallTimeoutMs: 40,
+      },
+    });
+
+    const s1 = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    setTimeout(() => abortCtrl.abort(), 95);
+    const cancelRes = await kernel.run({
+      sessionId: s1.id,
+      prompt: 'Slow run',
+      actor: { uid: 'u1', email: 'u1@example.com', role: 'user', via: 'firebase' },
+      signal: abortCtrl.signal,
+    });
+    expect(cancelRes.state).toBe('CANCELLED');
+    expect(events.some((e) => e.type === 'state_change' && e.state === 'STALLED')).toBe(true);
+    expect(events.some((e) => e.type === 'cancelled')).toBe(true);
+
+    // 2. Test previewDiff on approval_required + finish virtual tool
+    const events2: RuntimeEvent[] = [];
+    const bus2 = new EventBus();
+    bus2.onEvent((e) => events2.push(e));
+    const reg2 = new ToolRegistry();
+    reg2.register({
+      name: 'write_file',
+      description: 'Write file',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+      riskLevel: 'high',
+      pluginName: 'fs-tools',
+      permissions: { filesystem: ['write:${workspace}/**'], network: [], shell: [] },
+      execute: async () => ({ written: true }),
+    });
+    const finishMock = new MockProvider({
+      handler: (msgs) => {
+        const toolsDone = msgs.filter((m) => m.role === 'tool').length;
+        if (toolsDone === 0) {
+          return [
+            { type: 'tool_call_delta', index: 0, id: 'w1', name: 'write_file', argumentsDelta: '{"path":"notes/summary.md","content":"# Summary\\n- SQLi"}' },
+            { type: 'finish', reason: 'tool_calls' },
+          ];
+        }
+        return [
+          { type: 'tool_call_delta', index: 0, id: 'f1', name: 'finish', argumentsDelta: '{"summary":"Audit written cleanly."}' },
+          { type: 'finish', reason: 'tool_calls' },
+        ];
+      },
+    });
+    const kernel2 = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [finishMock], eventBus: bus2 }),
+      registry: reg2,
+      eventBus: bus2,
+      policy,
+      skills,
+      config: { maxSteps: 5, runTokenBudget: 10_000, dailyTokenBudget: 50_000, workspaceRoot },
+    });
+    const s2 = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    const actor = { uid: 'u1', email: 'u1@example.com', role: 'user' as const, via: 'firebase' as const };
+    const off = bus2.onSessionEvent(s2.id, (ev) => {
+      if (ev.type === 'approval_required') {
+        expect(ev.previewDiff).toContain('+++ b/notes/summary.md');
+        expect(ev.previewDiff).toContain('+# Summary');
+        kernel2.resolveApproval(s2.id, ev.callId, true, actor);
+      }
+    });
+    const finishRes = await kernel2.run({ sessionId: s2.id, prompt: 'Write summary', actor });
+    off();
+    expect(finishRes.state).toBe('DONE');
+    expect(finishRes.finalText).toBe('Audit written cleanly.');
+  });
 });

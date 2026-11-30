@@ -180,4 +180,52 @@ describe('PolicyInterceptor & Sandbox', () => {
     expect(args).toContain('--cpus=0.5');
     expect(args).toContain('--memory=256m');
   });
+
+  it('expands ${workspace} manifest globs per request workspaceRoot override and checks search_files directory', () => {
+    const otherRoot = mkdtempSync(path.join(tmpdir(), 'harness-sb-other-'));
+    try {
+      mkdirSync(path.join(otherRoot, 'src'), { recursive: true });
+      writeFileSync(path.join(otherRoot, 'src', 'vuln.ts'), 'SELECT * FROM items');
+      const manifest = {
+        filesystem: ['read:${workspace}/src/**', 'write:${workspace}/notes/**'],
+        network: ['deny:*'],
+        shell: [],
+      };
+
+      const readAllowed = interceptor.evaluate({
+        toolName: 'read_file',
+        pluginName: 'fs-tools',
+        riskLevel: 'low',
+        actor: { uid: 'u1', role: 'user' },
+        permissions: manifest,
+        workspaceRoot: otherRoot,
+        args: { path: 'src/vuln.ts' },
+      });
+      expect(readAllowed).toEqual({ allowed: true, requiresApproval: false });
+
+      const readOutsideGlob = interceptor.evaluate({
+        toolName: 'read_file',
+        pluginName: 'fs-tools',
+        riskLevel: 'low',
+        actor: { uid: 'u1', role: 'user' },
+        permissions: manifest,
+        workspaceRoot: otherRoot,
+        args: { path: 'package.json' },
+      });
+      expect(readOutsideGlob.allowed).toBe(false);
+
+      const searchTraversal = interceptor.evaluate({
+        toolName: 'search_files',
+        pluginName: 'fs-tools',
+        riskLevel: 'low',
+        actor: { uid: 'u1', role: 'user' },
+        permissions: { filesystem: ['read:${workspace}/**'], network: [], shell: [] },
+        workspaceRoot: otherRoot,
+        args: { pattern: 'SELECT', directory: '../outside' },
+      });
+      expect(searchTraversal.allowed).toBe(false);
+    } finally {
+      rmSync(otherRoot, { recursive: true, force: true });
+    }
+  });
 });
