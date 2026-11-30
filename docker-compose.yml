@@ -1,0 +1,48 @@
+services:
+  # Default hardened server + bundled React DAG Studio (no Docker socket mounted)
+  harness-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3100:3100"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3100
+      DB_PATH: /app/data/harness.db
+      AUTH_DISABLED: "false"
+      SANDBOX_MODE: local
+    volumes:
+      - harness_data:/app/data
+    restart: unless-stopped
+
+  # OPT-IN ONLY: Mounts host Docker socket so DockerExecutor can spawn sibling containers.
+  # WARNING: Mounting /var/run/docker.sock grants root-equivalent host Docker daemon access.
+  # Only enable via: COMPOSE_PROFILES=docker-sandbox docker compose up harness-server-docker
+  harness-server-docker:
+    profiles:
+      - docker-sandbox
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3100:3100"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3100
+      DB_PATH: /app/data/harness.db
+      AUTH_DISABLED: "false"
+      SANDBOX_MODE: docker
+    volumes:
+      - harness_data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  harness_data:

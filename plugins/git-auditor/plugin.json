@@ -1,0 +1,12 @@
+{
+  "plugin": "git-auditor",
+  "version": "0.1.0",
+  "description": "Read-only Git repository inspection tools",
+  "tools": ["git_status", "git_log", "git_diff"],
+  "hooks": [],
+  "permissions": {
+    "filesystem": ["read:./**"],
+    "network": ["deny:*"],
+    "shell": ["allow:git diff,git log,git status,git show"]
+  }
+}

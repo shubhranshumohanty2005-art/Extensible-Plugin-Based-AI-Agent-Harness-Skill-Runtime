@@ -1,0 +1,29 @@
+{
+  "name": "agent-harness-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "tsc --noEmit --target ES2023 --module NodeNext --moduleResolution NodeNext --strict --skipLibCheck harness.config.ts examples/cli.ts scripts/set-role.ts scripts/smoke-live.ts scripts/smoke-emulator.ts plugins/fs-tools/index.ts plugins/git-auditor/index.ts plugins/test-runner-plugin/index.ts",
+    "dev:server": "tsx watch packages/server/src/bin.ts",
+    "dev:web": "pnpm --filter @agent-harness/web dev",
+    "demo": "tsx examples/cli.ts",
+    "smoke:live": "tsx scripts/smoke-live.ts",
+    "smoke:emulator": "tsx scripts/smoke-emulator.ts",
+    "set-role": "tsx scripts/set-role.ts",
+    "secret-scan": "node scripts/secret-scan.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "dotenv": "^16.4.7",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.4"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

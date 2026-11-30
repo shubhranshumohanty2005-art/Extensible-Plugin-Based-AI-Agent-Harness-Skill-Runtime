@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
+
+## Phase 4 — React Flow DAG Studio, Portability, CI & Release Polish
+
+### Added
+- **React Flow DAG Studio (`packages/web`)**:
+  - Four-pane workspace layout: left sidebar (Firebase Google Sign-In, Bearer/Emulator auth drawer, minted CLI API keys, session management, provider status), center React Flow + Dagre canvas, right Node Inspector (payload, parent path, injection/redaction alerts), and bottom live SSE console + composer dock.
+  - Canvas controls: node-type color badges, Groq/NIM provider/token/latency badges, auto-collapse/expand for linear chains (`>= 4` nodes), zoom/pan, minimap, `Ctrl+K` search, branch filter, timeline scrubber, dark/light theme toggle, and keyboard shortcuts (`Ctrl+K`, `Ctrl+Enter`, `ArrowLeft`/`ArrowRight`, `Escape`).
+  - Right-click **Fork from here** workflow with prompt, provider, model, and skills overrides.
+  - **Diff & Cost** comparison view (`GET /sessions/:id/cost-report` and branch diff) with side-by-side unique node lists and Groq vs. NIM latency/token SVG chart.
+  - **ApprovalModal** displaying high-risk tool details and prompt-injection taint warnings with Approve/Deny controls.
+  - Role-gated **Admin** telemetry panel (`Users & Roles`, filterable `Audit Log` with JSON/CSV export, `Plugins` reload, `Skills` token stats, `Providers` status).
+- **Server & Store Extensions (`packages/server`, `packages/store`)**:
+  - `GET /sessions/:id/tree`: added `?branch=` filter alongside `?offset=` and `?limit=` pagination metadata (`totalCount`, `hasMore`).
+  - `POST /sessions/:id/replay`: read-only SSE replay stream (`replay_start`, `replay_node`, `replay_end`) for timeline playback.
+  - `GET /sessions/:id/export` & `POST /sessions/import`: portable JSON DAG bundles (SecretRedactor-scrubbed on export; Zod-validated, cycle-checked, topologically re-ordered, assigned fresh session/node IDs, and re-keyed to importer's `uid` on import).
+- **Testing, Containers & CI**:
+  - Added Vitest + React Testing Library suite (`packages/web/src/studio.test.tsx`) covering DAG layout/collapse, SSE reducer, `ForkDialog`, `ApprovalModal`, `AdminPanel`, Fetch Bearer SSE header/URL guarantees, keyboard shortcuts, and theme switching.
+  - Added sequential Playwright E2E suite (`packages/web/e2e/studio.spec.ts`) against Firebase Auth Emulator + `MockProvider` using deterministic `PW_CHANNEL` selection and `data-testid`/`role` selectors, capturing Studio screenshots (`approval-modal.png`, `studio-dag.png`, `branch-diff-cost.png`, `admin-panel.png`).
+  - Added `LICENSE`, `CONTRIBUTING.md`, `.dockerignore`, multi-stage non-root `Dockerfile`, `docker-compose.yml` (opt-in `docker-sandbox` profile with root-equivalent socket warning), and `.github/workflows/ci.yml`.
+
+### Fixed
+- **React Flow live-node visibility**: Switched `DagCanvas` to `useNodesState` / `useEdgesState` preserving `measured` dimensions across live SSE updates so earlier nodes never revert to `visibility: hidden` during streaming.
+- **Same-origin CORS for Vite module scripts**: Updated `@fastify/cors` in `packages/server` to dynamically allow same-origin `http(s)://${host}` requests for `<script type="module" crossorigin>` assets on ephemeral/custom ports.
+- **Cost report accuracy**: Restricted `HarnessStore.getSessionCostReport` call counting to `type === 'model'` nodes (excluding `snapshot` fork anchors).
+- **Completed console state**: Updated `FINALIZE_RUN` in `sseReducer` so streamed console events remain visible after a run completes and persisted DAG nodes reload.
+- **Secret logging hygiene**: Redacted API key slice prefixes in `examples/cli.ts` and `scripts/smoke-emulator.ts` terminal logs.
+
+---
+
+## Phase 3 — Hardened Docker Sandbox & Prompt-Injection Defense
+
+### Added
+- **`DockerExecutor` (`packages/sandbox`)**: Hardened ephemeral container execution via `dockerode` with `--network=none`, `--read-only` root filesystem, `--cap-drop=ALL`, `no-new-privileges`, non-root `65534:65534`, CPU/memory/PIDs limits, hard timeout kill, byte-capped output truncation, and automatic container cleanup on `app.close()`.
+- **Auto-fallback (`SANDBOX_MODE=auto|docker|local`)**: Auto-detects Docker Engine availability and falls back to `LocalExecutor` with a warning, requiring approval for high-risk shell tools.
+- **`test-runner-plugin` & flow**: Runs `node --test` inside isolated Copy-on-Write (`workspaceMode: 'cow'`) or read-only (`'ro'`) containers end-to-end.
+- **Hardening & Reporting (`packages/sandbox`, `packages/server`, `packages/store`)**:
+  - `UntrustedTaintTracker` + prompt-injection delimiter wrapping (`<<<UNTRUSTED_TOOL_OUTPUT ...>>>`) and high-risk argument taint blocking at `beforeToolExecute`.
+  - Admin audit export endpoint (`GET /admin/audit/export?format=json|csv` with CSV formula-injection neutralization) and `AUDIT_RETENTION_DAYS` pruning.
+  - Per-session provider & branch cost comparison endpoint (`GET /sessions/:id/cost-report`).
+
+---
+
+## Phase 2 — Hybrid Semantic Skill Matching
+
+### Added
+- **`NimEmbeddingProvider` (`packages/skills`)**: Calls NVIDIA NIM `/v1/embeddings` (`nvidia/nemotron-3.5-embed-1b`) with an on-disk SHA-256 content-hash cache (`SKILL_EMBEDDING_CACHE_PATH`).
+- **Hybrid Skill Matcher**: Combines configurable BM25 (`0.45`), trigger/name boosts (`0.25`), and cosine similarity (`0.30`), falling back gracefully to BM25-only when `NVIDIA_API_KEY` is absent or the endpoint fails.
+- **Expanded Skill Catalog & Relevance Benchmark**: Added `docker-debugging`, `sql-optimization`, and `pr-review` skills alongside `security-audit` and `test-runner`, verified with a 15-prompt precision/recall suite.
+
+---
+
+## Phase 1 — Event-Driven Kernel, Auth, Store & Plugins
+
+### Added
+- **Kernel & Router (`packages/core`)**: Typed priority-ordered async `EventBus`, state-machine `AgentKernel` (`IDLE -> THINKING -> AWAITING_TOOL -> AWAITING_APPROVAL -> DONE/ERROR`), Groq + NVIDIA NIM + `MockProvider` streaming router with exponential-backoff fallback, and `chokidar` hot-reloading `PluginManager`.
+- **SQLite Session DAG & Auth (`packages/store`, `packages/auth`)**: Immutable parent-linked session DAG supporting forks and diffs; Firebase ID token verification (with `checkRevoked` support), SHA-256 `hk_` API keys with `timingSafeEqual`, RBAC (`admin | user | viewer`), and single-use SSE tickets.
+- **API, Plugins & Tooling (`packages/server`, `plugins/`, `scripts/`)**: Fastify HTTP + SSE API with `@fastify/helmet`, `@fastify/cors`, and `@fastify/rate-limit`; `git-auditor` and `fs-tools` plugins; CLI demo and live/emulator verification scripts.
+
+### Fixed During Live Verification
+- Updated default model IDs to active endpoints (`openai/gpt-oss-20b`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3.5-embed-1b`) after upstream 404 checks.
+- Fixed Windows path-with-spaces spawning in `scripts/smoke-emulator.ts` by invoking `process.execPath` directly on `tsx/dist/cli.mjs` with `shell: false`.
+- Registered `pendingApprovals` in `AgentKernel.run` prior to synchronously emitting `approval_required` events.
+- Updated `MockProvider` to unwrap `<<<UNTRUSTED_TOOL_OUTPUT ...>>>` delimiters cleanly during structured JSON parsing.

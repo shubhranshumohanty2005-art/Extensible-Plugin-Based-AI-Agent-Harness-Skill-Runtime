@@ -1,0 +1,220 @@
+export type UserRole = 'admin' | 'user' | 'viewer';
+export type DagNodeType = 'user' | 'model' | 'tool_call' | 'tool_result' | 'system' | 'snapshot';
+
+export interface ActorProfile {
+  uid: string;
+  email: string | null;
+  role: UserRole;
+  via: string;
+  scopes: string[];
+  dailyTokensUsed: number;
+  dailyTokenBudget: number;
+}
+
+export interface HealthResponse {
+  status: string;
+  authDisabled: boolean;
+  sandboxMode?: 'docker' | 'local_fallback' | 'local';
+  providers: Array<{ name: string; configured: boolean }>;
+}
+
+export interface SessionInfo {
+  id: string;
+  ownerUid: string;
+  title: string | null;
+  defaultProvider: string | null;
+  defaultModel: string | null;
+  status: string;
+  headNodeId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DagNodeDto {
+  id: string;
+  sessionId: string;
+  parentId: string | null;
+  type: DagNodeType;
+  payload: Record<string, unknown>;
+  provider: string | null;
+  model: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  latencyMs: number;
+  actorUid: string;
+  createdAt: number;
+  branchLabel: string;
+}
+
+export interface BranchMetricsDto {
+  nodeCount: number;
+  tokensIn: number;
+  tokensOut: number;
+  totalLatencyMs: number;
+  byProvider: Record<
+    string,
+    {
+      calls: number;
+      tokensIn: number;
+      tokensOut: number;
+      totalLatencyMs: number;
+      avgLatencyMs: number;
+    }
+  >;
+}
+
+export interface BranchInfoDto {
+  branchLabel: string;
+  headNodeId: string;
+  rootNodeId: string;
+  provider: string | null;
+  model: string | null;
+  metrics: BranchMetricsDto;
+  updatedAt: number;
+}
+
+export interface BranchDiffDto {
+  sessionId: string;
+  branchA: string;
+  branchB: string;
+  commonAncestorId: string | null;
+  branchAOnlyNodes: DagNodeDto[];
+  branchBOnlyNodes: DagNodeDto[];
+  metricsA: BranchMetricsDto;
+  metricsB: BranchMetricsDto;
+}
+
+export interface DagTreeResponse {
+  session: SessionInfo;
+  nodes: DagNodeDto[];
+  pagination?: {
+    totalCount: number;
+    offset: number;
+    limit: number;
+    hasMore: boolean;
+  };
+  branches: BranchInfoDto[];
+  providerMetrics: BranchMetricsDto['byProvider'];
+  diff?: BranchDiffDto;
+}
+
+export interface ProviderCostStatsDto {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+  totalTokens: number;
+  totalLatencyMs: number;
+  avgLatencyMs: number;
+  estimatedCostUsd: number;
+}
+
+export interface SessionCostReportDto {
+  sessionId: string;
+  totals: {
+    calls: number;
+    tokensIn: number;
+    tokensOut: number;
+    totalTokens: number;
+    totalLatencyMs: number;
+    estimatedCostUsd: number;
+  };
+  byProvider: Record<string, ProviderCostStatsDto>;
+  byBranch: Array<{
+    branchLabel: string;
+    tokensIn: number;
+    tokensOut: number;
+    totalTokens: number;
+    totalLatencyMs: number;
+    estimatedCostUsd: number;
+    byProvider: Record<string, ProviderCostStatsDto>;
+  }>;
+}
+
+export interface SessionExportBundleDto {
+  version: 1;
+  exportedAt: string;
+  session: SessionInfo;
+  nodes: DagNodeDto[];
+  branches: BranchInfoDto[];
+}
+
+export interface ForkOverridesDto {
+  branchLabel?: string;
+  prompt?: string;
+  systemPrompt?: string;
+  provider?: string;
+  model?: string;
+  skills?: string[];
+}
+
+export interface RuntimeEventDto {
+  type:
+    | 'session_start'
+    | 'state_change'
+    | 'model_routed'
+    | 'text_delta'
+    | 'tool_call'
+    | 'tool_result'
+    | 'approval_required'
+    | 'approval_resolved'
+    | 'skill_loaded'
+    | 'skill_evicted'
+    | 'hook_blocked'
+    | 'error'
+    | 'done';
+  sessionId: string;
+  runId: string;
+  timestamp: number;
+  [key: string]: unknown;
+}
+
+export interface AdminUserDto {
+  uid: string;
+  email: string | null;
+  role: UserRole;
+  createdAt: number;
+  lastSeenAt: number;
+  disabled: boolean;
+}
+
+export interface AuditEntryDto {
+  id: string;
+  uid: string | null;
+  action: string;
+  resource: string;
+  ip: string | null;
+  result: string;
+  details: Record<string, unknown> | null;
+  createdAt: number;
+}
+
+export interface PluginInfoDto {
+  name: string;
+  version: string;
+  description: string;
+  tools: string[];
+  permissions: {
+    filesystem: string[];
+    network: string[];
+    shell: string[];
+  };
+}
+
+export interface SkillInfoDto {
+  name: string;
+  description: string;
+  triggers: string[];
+  tools: string[];
+  metaTokens: number;
+  bodyTokens: number;
+}
+
+export interface ProviderStatusDto {
+  name: string;
+  model: string;
+  configured: boolean;
+  rateLimit: {
+    remainingRequests: number | null;
+    cooldownUntilMs: number;
+  };
+}

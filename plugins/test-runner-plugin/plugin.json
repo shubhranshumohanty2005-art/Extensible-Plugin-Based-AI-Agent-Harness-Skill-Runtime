@@ -1,0 +1,12 @@
+{
+  "plugin": "test-runner-plugin",
+  "version": "0.1.0",
+  "description": "Execute unit tests inside the isolated sandbox executor",
+  "tools": ["run_container_tests"],
+  "hooks": [],
+  "permissions": {
+    "filesystem": ["read:./**"],
+    "network": ["deny:*"],
+    "shell": ["allow:node --test,npm test,vitest"]
+  }
+}

@@ -1,0 +1,1024 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import { HarnessStore } from '@agent-harness/store';
+import {
+  AuthService,
+  createFastifyAuthGuards,
+  readFirebaseConfigFromEnv,
+  type FirebaseAuthVerifier,
+} from '@agent-harness/auth';
+import { createSandboxExecutor, PolicyInterceptor, SecretRedactor, type Executor } from '@agent-harness/sandbox';
+import { NimEmbeddingProvider, SkillIndex, SkillManager, SkillMatcher } from '@agent-harness/skills';
+import {
+  AgentKernel,
+  EventBus,
+  GroqProvider,
+  MockProvider,
+  ModelRouter,
+  NimProvider,
+  PluginManager,
+  ProviderRateTracker,
+  ToolRegistry,
+  type ModelProvider,
+  type RuntimeEvent,
+} from '@agent-harness/core';
+import {
+  ApprovalDecisionSchema,
+  ApprovalParamSchema,
+  CreateApiKeySchema,
+  CreateSessionSchema,
+  ForkSessionSchema,
+  IdParamSchema,
+  ImportSessionSchema,
+  NameParamSchema,
+  PostMessageSchema,
+  ReplaySessionSchema,
+  TreeQuerySchema,
+  UidParamSchema,
+  UpdateUserAdminSchema,
+  loadConfigFromEnv,
+  type ServerRuntimeConfig,
+} from './config.js';
+
+export interface BuildServerOptions {
+  config?: ServerRuntimeConfig;
+  firebaseVerifier?: FirebaseAuthVerifier;
+  providers?: ModelProvider[];
+  executor?: Executor;
+  enablePluginWatcher?: boolean;
+}
+
+export interface HarnessApp {
+  fastify: FastifyInstance;
+  store: HarnessStore;
+  authService: AuthService;
+  kernel: AgentKernel;
+  pluginManager: PluginManager;
+  skillManager: SkillManager;
+  eventBus: EventBus;
+  config: ServerRuntimeConfig;
+  close: () => Promise<void>;
+}
+
+const MAX_BUFFERED_EVENTS_PER_SESSION = 500;
+
+function validationError(reply: FastifyReply, err: unknown) {
+  return reply.code(400).send({
+    error: 'Validation failed',
+    details: err instanceof Error ? err.message : 'Invalid request payload',
+  });
+}
+
+export async function buildHarnessServer(options?: BuildServerOptions): Promise<HarnessApp> {
+  const config = options?.config ?? loadConfigFromEnv();
+  const workspaceRoot = path.resolve(config.paths.workspaceRoot);
+  const pluginsDir = path.resolve(workspaceRoot, config.paths.pluginsDir);
+  const skillsDir = path.resolve(workspaceRoot, config.paths.skillsDir);
+
+  const store = new HarnessStore(config.storage.dbPath);
+  store.pruneAuditLogs(config.audit.retentionDays);
+  const authService = new AuthService(store, {
+    authDisabled: config.auth.authDisabled,
+    host: config.server.host,
+    requireEmailVerified: config.auth.requireEmailVerified,
+    allowSelfServe: config.auth.allowSelfServe,
+    bootstrapAdminEmail: config.auth.bootstrapAdminEmail,
+    tokenCacheTtlMs: config.auth.tokenCacheTtlMs,
+    firebase: readFirebaseConfigFromEnv(),
+    verifier: options?.firebaseVerifier,
+  });
+
+  const redactor = new SecretRedactor([
+    config.providers.groq.apiKey ?? '',
+    config.providers.nim.apiKey ?? '',
+  ]);
+  const sandbox = options?.executor
+    ? { executor: options.executor, mode: options.executor.kind === 'docker' ? ('docker' as const) : ('local' as const) }
+    : await createSandboxExecutor({
+        preference: config.sandbox.mode,
+        dockerConfig: {
+          image: config.sandbox.image,
+          cpus: config.sandbox.cpus,
+          memoryMb: config.sandbox.memoryMb,
+          pidsLimit: config.sandbox.pidsLimit,
+          workspaceMode: config.sandbox.workspaceMode,
+        },
+      });
+  const executor = sandbox.executor;
+  const policy = new PolicyInterceptor(workspaceRoot, {
+    dockerFallback: sandbox.mode === 'local_fallback',
+  });
+  const eventBus = new EventBus();
+  const registry = new ToolRegistry();
+  const rateTracker = new ProviderRateTracker();
+
+  const skillIndex = new SkillIndex();
+  skillIndex.loadFromDirectory(skillsDir);
+  const nimEmbeddingProvider = config.providers.nim.apiKey
+    ? new NimEmbeddingProvider({
+        apiKey: config.providers.nim.apiKey,
+        baseUrl: config.providers.nim.baseUrl,
+        model: config.skillMatching.embeddingModel,
+      })
+    : undefined;
+  const skillMatcher = new SkillMatcher(nimEmbeddingProvider, {
+    cachePath: path.resolve(workspaceRoot, config.skillMatching.cachePath),
+    weights: {
+      bm25Weight: config.skillMatching.bm25Weight,
+      triggerWeight: config.skillMatching.triggerWeight,
+      semanticWeight: config.skillMatching.semanticWeight,
+      minScore: config.skillMatching.minScore,
+    },
+  });
+  const skillManager = new SkillManager(skillIndex, skillMatcher);
+
+  const pluginManager = new PluginManager({
+    pluginsDir,
+    workspaceRoot,
+    registry,
+    eventBus,
+    policy,
+    executor,
+    redactor,
+  });
+  await pluginManager.loadAll();
+
+  if (options?.enablePluginWatcher !== false) {
+    pluginManager.startHotReloadWatcher((msg) => {
+      store.appendAuditLog({
+        uid: 'system',
+        action: 'plugin.hot_reload',
+        resource: 'plugins',
+        result: 'info',
+        details: { message: msg },
+      });
+    });
+  }
+
+  const groqProvider = new GroqProvider({
+    apiKey: config.providers.groq.apiKey,
+    baseUrl: config.providers.groq.baseUrl,
+    model: config.providers.groq.model,
+    timeoutMs: config.providers.groq.timeoutMs,
+    rateTracker,
+  });
+  const nimProvider = new NimProvider({
+    apiKey: config.providers.nim.apiKey,
+    baseUrl: config.providers.nim.baseUrl,
+    model: config.providers.nim.model,
+    timeoutMs: config.providers.nim.timeoutMs,
+    rateTracker,
+  });
+
+  const providerList: ModelProvider[] = options?.providers
+    ? options.providers
+    : [
+        groqProvider,
+        nimProvider,
+        ...(config.providers.useMock ? [new MockProvider()] : []),
+      ];
+
+  const configuredProviders = providerList.filter((p) => p.isConfigured());
+  if (configuredProviders.length === 0) {
+    console.warn(
+      '[WARN] No model provider API keys configured (GROQ_API_KEY / NVIDIA_API_KEY). Agent runs will return an error unless MOCK_PROVIDER=true.'
+    );
+  }
+
+  const router = new ModelRouter({
+    providers: providerList,
+    rules: config.routing,
+    rateTracker,
+    eventBus,
+  });
+
+  const kernel = new AgentKernel({
+    store,
+    router,
+    registry,
+    eventBus,
+    policy,
+    skills: skillManager,
+    redactor,
+    config: {
+      maxSteps: config.limits.maxSteps,
+      runTokenBudget: config.limits.runTokenBudget,
+      dailyTokenBudget: config.limits.dailyTokenBudget,
+      workspaceRoot,
+    },
+  });
+
+  // Buffer recent runtime events per session so SSE clients connecting right after POST /messages never miss early events
+  const sessionEventBuffers = new Map<string, RuntimeEvent[]>();
+  const activeRunControllers = new Map<string, AbortController>();
+
+  const unsubscribeBuffer = eventBus.onEvent((ev) => {
+    const buf = sessionEventBuffers.get(ev.sessionId) ?? [];
+    buf.push(ev);
+    if (buf.length > MAX_BUFFERED_EVENTS_PER_SESSION) {
+      buf.splice(0, buf.length - MAX_BUFFERED_EVENTS_PER_SESSION);
+    }
+    sessionEventBuffers.set(ev.sessionId, buf);
+  });
+
+  const fastify = Fastify({
+    bodyLimit: 1_048_576,
+    logger: false,
+  });
+
+  fastify.decorateRequest('actor', null);
+
+  await fastify.register(helmet, {
+    contentSecurityPolicy: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  });
+
+  await fastify.register(cors, () => {
+    return (req: FastifyRequest, cb: (err: Error | null, opts: { origin: boolean; credentials: boolean }) => void) => {
+      const origin = req.headers.origin;
+      const host = req.headers.host;
+      const isSameOrigin = Boolean(
+        origin && host && (origin === `http://${host}` || origin === `https://${host}`)
+      );
+      if (!origin || isSameOrigin || config.server.corsOrigins.includes(origin)) {
+        cb(null, { origin: true, credentials: true });
+      } else {
+        cb(null, { origin: false, credentials: false });
+      }
+    };
+  });
+
+  await fastify.register(rateLimit, {
+    max: config.server.rateLimit.globalMax,
+    timeWindow: config.server.rateLimit.globalWindowMs,
+    keyGenerator: (req: FastifyRequest) => req.actor?.uid || req.ip,
+  });
+
+  const { authenticate, requireRole, requireScope } = createFastifyAuthGuards(authService, store);
+
+  fastify.setErrorHandler((err, _req, reply) => {
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const msg = status >= 500 ? 'Internal server error' : redactor.redactString(rawMsg);
+    reply.code(status).send({ error: msg });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Health
+  // ---------------------------------------------------------------------------
+  fastify.get('/health', async () => ({
+    status: 'ok',
+    authDisabled: authService.isAuthDisabled,
+    sandboxMode: sandbox.mode,
+    providers: providerList.map((p) => ({ name: p.name, configured: p.isConfigured() })),
+  }));
+
+  // ---------------------------------------------------------------------------
+  // Auth endpoints
+  // ---------------------------------------------------------------------------
+  fastify.get('/auth/me', { preHandler: [authenticate()] }, async (request) => {
+    const actor = request.actor!;
+    return {
+      uid: actor.uid,
+      email: actor.email,
+      role: actor.role,
+      via: actor.via,
+      scopes: actor.scopes ?? ['*'],
+      dailyTokensUsed: store.getDailyTokens(actor.uid),
+      dailyTokenBudget: config.limits.dailyTokenBudget,
+    };
+  });
+
+  fastify.post(
+    '/auth/api-keys',
+    {
+      preHandler: [authenticate({ checkRevoked: true })],
+      config: {
+        rateLimit: {
+          max: config.server.rateLimit.apiKeyMax,
+          timeWindow: config.server.rateLimit.apiKeyWindowMs,
+        },
+      },
+    },
+    async (request, reply) => {
+      const parsed = CreateApiKeySchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+
+      const created = authService.createApiKey(request.actor!, {
+        name: parsed.data.name,
+        scopes: parsed.data.scopes,
+        expiresInDays: parsed.data.expiresInDays,
+        ip: request.ip,
+      });
+
+      return reply.code(201).send({
+        apiKey: created.apiKey,
+        key: created.record,
+      });
+    }
+  );
+
+  fastify.get('/auth/api-keys', { preHandler: [authenticate()] }, async (request) => {
+    return { keys: store.listApiKeys(request.actor!.uid) };
+  });
+
+  fastify.delete(
+    '/auth/api-keys/:id',
+    { preHandler: [authenticate({ checkRevoked: true })] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const revoked = authService.revokeApiKey(params.data.id, request.actor!, request.ip);
+      if (!revoked) {
+        return reply.code(404).send({ error: 'API key not found' });
+      }
+      return { revoked: true, id: params.data.id };
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Admin endpoints
+  // ---------------------------------------------------------------------------
+  fastify.get(
+    '/admin/users',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async () => {
+      return { users: store.listUsers() };
+    }
+  );
+
+  fastify.patch(
+    '/admin/users/:uid',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const params = UidParamSchema.safeParse(request.params);
+      const body = UpdateUserAdminSchema.safeParse(request.body);
+      if (!params.success) return validationError(reply, params.error);
+      if (!body.success) return validationError(reply, body.error);
+
+      const targetUid = params.data.uid;
+      if (body.data.role) {
+        await authService.setUserRole(targetUid, body.data.role, request.actor!, request.ip);
+      }
+      if (body.data.disabled !== undefined) {
+        await authService.setUserDisabled(targetUid, body.data.disabled, request.actor!, request.ip);
+      }
+      if (body.data.revokeTokens) {
+        const verifier = authService.getFirebaseVerifier();
+        if (verifier) await verifier.revokeRefreshTokens(targetUid);
+        authService.invalidateCacheForUid(targetUid);
+      }
+
+      const updated = store.getUser(targetUid);
+      if (!updated) return reply.code(404).send({ error: 'User not found' });
+      return { user: updated };
+    }
+  );
+
+  fastify.get(
+    '/admin/audit',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request) => {
+      const query = request.query as { uid?: string; action?: string; limit?: string };
+      const limit = query.limit ? Number.parseInt(query.limit, 10) : 100;
+      const entries = store.queryAuditLogs({
+        uid: query.uid,
+        action: query.action,
+        limit: Number.isFinite(limit) ? limit : 100,
+      });
+      return { entries };
+    }
+  );
+
+  fastify.get(
+    '/admin/audit/export',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const query = request.query as { format?: string; uid?: string; action?: string; limit?: string };
+      const format = query.format === 'csv' ? 'csv' : 'json';
+      const limit = query.limit ? Number.parseInt(query.limit, 10) : 1000;
+      const entries = store.queryAuditLogs({
+        uid: query.uid,
+        action: query.action,
+        limit: Number.isFinite(limit) ? limit : 1000,
+      });
+
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'audit.export',
+        resource: `audit_log:${format}`,
+        ip: request.ip,
+        result: 'allowed',
+        details: { count: entries.length, format },
+      });
+
+      if (format === 'csv') {
+        const csv = store.exportAuditLogsCsv(entries);
+        return reply
+          .header('Content-Type', 'text/csv; charset=utf-8')
+          .header('Content-Disposition', 'attachment; filename="audit-log.csv"')
+          .send(csv);
+      }
+
+      return reply
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Content-Disposition', 'attachment; filename="audit-log.json"')
+        .send(JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, entries }, null, 2));
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Sessions & DAG endpoints
+  // ---------------------------------------------------------------------------
+  fastify.post(
+    '/sessions',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const parsed = CreateSessionSchema.safeParse(request.body ?? {});
+      if (!parsed.success) return validationError(reply, parsed.error);
+
+      const session = store.createSession({
+        ownerUid: request.actor!.uid,
+        title: parsed.data.title,
+        defaultProvider: parsed.data.defaultProvider,
+        defaultModel: parsed.data.defaultModel,
+      });
+
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'session.create',
+        resource: `session:${session.id}`,
+        ip: request.ip,
+        result: 'allowed',
+      });
+
+      return reply.code(201).send({ session });
+    }
+  );
+
+  fastify.get(
+    '/sessions',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request) => {
+      const sessions = store.listSessions(request.actor!.uid, request.actor!.role);
+      return { sessions };
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+      return { session };
+    }
+  );
+
+  fastify.delete(
+    '/sessions/:id',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const activeCtrl = activeRunControllers.get(session.id);
+      if (activeCtrl) {
+        activeCtrl.abort();
+        activeRunControllers.delete(session.id);
+      }
+
+      store.deleteSession(session.id);
+      sessionEventBuffers.delete(session.id);
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'session.delete',
+        resource: `session:${session.id}`,
+        ip: request.ip,
+        result: 'allowed',
+      });
+
+      return { deleted: true, id: session.id };
+    }
+  );
+
+  fastify.post(
+    '/sessions/:id/messages',
+    {
+      preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')],
+      config: {
+        rateLimit: {
+          max: config.server.rateLimit.runMax,
+          timeWindow: config.server.rateLimit.runWindowMs,
+        },
+      },
+    },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      const body = PostMessageSchema.safeParse(request.body);
+      if (!params.success) return validationError(reply, params.error);
+      if (!body.success) return validationError(reply, body.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const runId = randomUUID();
+      const abortCtrl = new AbortController();
+      activeRunControllers.set(session.id, abortCtrl);
+
+      const actor = {
+        uid: request.actor!.uid,
+        email: request.actor!.email,
+        role: request.actor!.role,
+        via: request.actor!.via,
+      };
+
+      const executeRun = () =>
+        kernel.run({
+          sessionId: session.id,
+          runId,
+          prompt: body.data.prompt,
+          actor,
+          branchLabel: body.data.branchLabel,
+          parentNodeId: body.data.parentNodeId,
+          preferredProvider: body.data.provider,
+          preferredModel: body.data.model,
+          overrideSkills: body.data.skills,
+          signal: abortCtrl.signal,
+        });
+
+      if (body.data.waitForCompletion) {
+        try {
+          const result = await executeRun();
+          return reply.code(200).send({ runId, status: 'done', result });
+        } catch (err) {
+          return reply.code(500).send({
+            runId,
+            status: 'error',
+            error: redactor.redactString(err instanceof Error ? err.message : String(err)),
+          });
+        } finally {
+          activeRunControllers.delete(session.id);
+        }
+      }
+
+      setImmediate(() => {
+        executeRun()
+          .catch(() => {
+            // Errors are emitted on the EventBus ('error' event) for SSE subscribers
+          })
+          .finally(() => {
+            if (activeRunControllers.get(session.id) === abortCtrl) {
+              activeRunControllers.delete(session.id);
+            }
+          });
+      });
+
+      return reply.code(202).send({
+        runId,
+        sessionId: session.id,
+        status: 'running',
+      });
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/stream',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const query = request.query as { runId?: string };
+      const targetRunId = typeof query.runId === 'string' ? query.runId : undefined;
+
+      reply.hijack();
+      const raw = reply.raw;
+      const origin = request.headers.origin;
+      const headers: Record<string, string> = {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      };
+      if (origin && config.server.corsOrigins.includes(origin)) {
+        headers['Access-Control-Allow-Origin'] = origin;
+        headers['Access-Control-Allow-Credentials'] = 'true';
+      }
+      raw.writeHead(200, headers);
+
+      let closed = false;
+      let offListener: (() => void) | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (offListener) offListener();
+        if (heartbeat) clearInterval(heartbeat);
+        if (!raw.writableEnded) raw.end();
+      };
+
+      const sendEvent = (ev: RuntimeEvent) => {
+        if (closed || raw.writableEnded) return;
+        if (targetRunId && ev.runId !== targetRunId) return;
+        raw.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+        if (targetRunId && (ev.type === 'done' || ev.type === 'error')) {
+          cleanup();
+        }
+      };
+
+      // Replay buffered events for this session/run
+      const buffered = sessionEventBuffers.get(session.id) ?? [];
+      for (const ev of buffered) {
+        sendEvent(ev);
+      }
+
+      if (!closed) {
+        offListener = eventBus.onSessionEvent(session.id, sendEvent);
+        heartbeat = setInterval(() => {
+          if (!closed && !raw.writableEnded) {
+            raw.write(': keepalive\n\n');
+          }
+        }, 15_000);
+        request.raw.on('close', cleanup);
+      }
+    }
+  );
+
+  fastify.post(
+    '/sessions/:id/fork',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      const body = ForkSessionSchema.safeParse(request.body);
+      if (!params.success) return validationError(reply, params.error);
+      if (!body.success) return validationError(reply, body.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const anchor = store.getNode(body.data.nodeId);
+      if (!anchor || anchor.sessionId !== session.id) {
+        return reply.code(404).send({ error: 'Node not found in session' });
+      }
+
+      const fork = store.fork(anchor.id, body.data.overrides, request.actor!.uid);
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'session.fork',
+        resource: `session:${session.id}:node:${anchor.id}`,
+        ip: request.ip,
+        result: 'allowed',
+        details: { branchLabel: fork.branchLabel },
+      });
+
+      return reply.code(201).send({ fork });
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/tree',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      const query = TreeQuerySchema.safeParse(request.query ?? {});
+      if (!params.success) return validationError(reply, params.error);
+      if (!query.success) return validationError(reply, query.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const paged = store.getSessionNodesPaged(session.id, {
+        branch: query.data.branch,
+        offset: query.data.offset,
+        limit: query.data.limit,
+      });
+      const branches = store.listBranches(session.id);
+      const providerMetrics = store.getProviderMetrics(session.id);
+      const diff =
+        query.data.compareA && query.data.compareB
+          ? store.diffBranches(session.id, query.data.compareA, query.data.compareB)
+          : undefined;
+
+      return {
+        session,
+        nodes: paged.nodes,
+        pagination: {
+          totalCount: paged.totalCount,
+          offset: paged.offset,
+          limit: paged.limit,
+          hasMore: paged.hasMore,
+        },
+        branches,
+        providerMetrics,
+        ...(diff ? { diff } : {}),
+      };
+    }
+  );
+
+  fastify.post(
+    '/sessions/:id/replay',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      const body = ReplaySessionSchema.safeParse(request.body ?? {});
+      if (!params.success) return validationError(reply, params.error);
+      if (!body.success) return validationError(reply, body.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      let nodes = body.data.upToNodeId
+        ? store.getPath(body.data.upToNodeId).filter((n) => n.sessionId === session.id)
+        : store.getSessionNodes(session.id);
+      if (body.data.branch) {
+        nodes = nodes.filter((n) => n.branchLabel === body.data.branch);
+      }
+
+      reply.hijack();
+      const raw = reply.raw;
+      const origin = request.headers.origin;
+      const headers: Record<string, string> = {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      };
+      if (origin && config.server.corsOrigins.includes(origin)) {
+        headers['Access-Control-Allow-Origin'] = origin;
+        headers['Access-Control-Allow-Credentials'] = 'true';
+      }
+      raw.writeHead(200, headers);
+
+      raw.write(
+        `event: replay_start\ndata: ${JSON.stringify({ sessionId: session.id, totalNodes: nodes.length })}\n\n`
+      );
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (raw.writableEnded) break;
+        if (body.data.delayMs > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, body.data.delayMs));
+        }
+        raw.write(
+          `event: replay_node\ndata: ${JSON.stringify({ index: i, total: nodes.length, node: nodes[i] })}\n\n`
+        );
+      }
+      if (!raw.writableEnded) {
+        raw.write(
+          `event: replay_end\ndata: ${JSON.stringify({ sessionId: session.id, count: nodes.length })}\n\n`
+        );
+        raw.end();
+      }
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/export',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const bundle = store.exportSessionBundle(session.id);
+      if (!bundle) return reply.code(404).send({ error: 'Session not found' });
+
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'session.export',
+        resource: `session:${session.id}`,
+        ip: request.ip,
+        result: 'allowed',
+        details: { nodeCount: bundle.nodes.length },
+      });
+
+      const redactedBundle = redactor.redact(bundle);
+      return reply
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="session-${session.id}.json"`)
+        .send(JSON.stringify(redactedBundle, null, 2));
+    }
+  );
+
+  fastify.post(
+    '/sessions/import',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const body = ImportSessionSchema.safeParse(request.body);
+      if (!body.success) return validationError(reply, body.error);
+
+      try {
+        const imported = store.importSessionBundle(body.data, request.actor!.uid);
+        store.appendAuditLog({
+          uid: request.actor!.uid,
+          action: 'session.import',
+          resource: `session:${imported.session.id}`,
+          ip: request.ip,
+          result: 'allowed',
+          details: { importedNodesCount: imported.importedNodesCount },
+        });
+        return reply.code(201).send(imported);
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : 'Invalid session bundle',
+        });
+      }
+    }
+  );
+
+  fastify.get(
+    '/sessions/:id/cost-report',
+    { preHandler: [authenticate(), requireScope('sessions:read')] },
+    async (request, reply) => {
+      const params = IdParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      return store.getSessionCostReport(session.id, config.pricing);
+    }
+  );
+
+  fastify.post(
+    '/sessions/:id/approvals/:callId',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const params = ApprovalParamSchema.safeParse(request.params);
+      const body = ApprovalDecisionSchema.safeParse(request.body);
+      if (!params.success) return validationError(reply, params.error);
+      if (!body.success) return validationError(reply, body.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const resolved = kernel.resolveApproval(
+        session.id,
+        params.data.callId,
+        body.data.approve,
+        {
+          uid: request.actor!.uid,
+          email: request.actor!.email,
+          role: request.actor!.role,
+          via: request.actor!.via,
+        }
+      );
+
+      if (!resolved) {
+        return reply.code(404).send({ error: 'No pending approval found for callId' });
+      }
+
+      return { resolved: true, callId: params.data.callId, approve: body.data.approve };
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Plugins, Skills & Providers
+  // ---------------------------------------------------------------------------
+  fastify.get('/plugins', { preHandler: [authenticate()] }, async () => {
+    return { plugins: pluginManager.listPlugins() };
+  });
+
+  fastify.post(
+    '/plugins/:name/reload',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const params = NameParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const pluginDir = path.join(pluginsDir, params.data.name);
+      const reloaded = await pluginManager.loadPluginFromDir(pluginDir);
+      if (!reloaded) {
+        return reply.code(404).send({ error: 'Plugin not found' });
+      }
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'plugin.reload',
+        resource: `plugin:${reloaded.name}`,
+        ip: request.ip,
+        result: 'allowed',
+      });
+      return { plugin: reloaded };
+    }
+  );
+
+  fastify.delete(
+    '/plugins/:name',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const params = NameParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const unloaded = await pluginManager.unloadPlugin(params.data.name);
+      if (!unloaded) return reply.code(404).send({ error: 'Plugin not loaded' });
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'plugin.unload',
+        resource: `plugin:${params.data.name}`,
+        ip: request.ip,
+        result: 'allowed',
+      });
+      return { unloaded: true, name: params.data.name };
+    }
+  );
+
+  fastify.get('/skills', { preHandler: [authenticate()] }, async () => {
+    return {
+      skills: skillManager.index.listMetadata(),
+      indexTokens: skillManager.index.getIndexTokens(),
+      totalCatalogBodyTokens: skillManager.index.getTotalCatalogBodyTokens(),
+    };
+  });
+
+  fastify.get(
+    '/providers',
+    { preHandler: [authenticate(), requireRole('admin')] },
+    async () => {
+      return {
+        providers: providerList.map((p) => ({
+          name: p.name,
+          model: p.defaultModel,
+          configured: p.isConfigured(),
+          rateLimit: rateTracker.getState(p.name),
+        })),
+      };
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Static Landing Page & Firebase Web Console (packages/web/dist)
+  // ---------------------------------------------------------------------------
+  const webDistDir = path.resolve(fileURLToPath(new URL('../../web/dist', import.meta.url)));
+  const mimeTypes: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.map': 'application/json; charset=utf-8',
+  };
+
+  fastify.get('/', async (_req, reply) => {
+    const indexPath = path.join(webDistDir, 'index.html');
+    if (!existsSync(indexPath)) {
+      return reply.type('text/html; charset=utf-8').send(
+        '<!doctype html><html><body><h1>Agent Harness Server</h1><p>Landing page bundle not built yet. Run <code>pnpm --filter @agent-harness/web build</code> or <code>pnpm dev:web</code>.</p></body></html>'
+      );
+    }
+    return reply.type('text/html; charset=utf-8').send(readFileSync(indexPath, 'utf8'));
+  });
+
+  fastify.get('/assets/*', async (request, reply) => {
+    const reqSub = (request.params as { '*': string })['*'] ?? '';
+    const assetsRoot = path.join(webDistDir, 'assets');
+    const resolved = path.resolve(assetsRoot, reqSub);
+    const rel = path.relative(assetsRoot, resolved);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !existsSync(resolved) || !statSync(resolved).isFile()) {
+      return reply.code(404).send({ error: 'Asset not found' });
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    return reply.type(mimeTypes[ext] ?? 'application/octet-stream').send(readFileSync(resolved));
+  });
+
+  const close = async () => {
+    for (const ctrl of activeRunControllers.values()) {
+      ctrl.abort();
+    }
+    activeRunControllers.clear();
+    unsubscribeBuffer();
+    await pluginManager.stopWatcher();
+    await executor.cleanupAll?.();
+    await fastify.close();
+    store.close();
+  };
+
+  return {
+    fastify,
+    store,
+    authService,
+    kernel,
+    pluginManager,
+    skillManager,
+    eventBus,
+    config,
+    close,
+  };
+}

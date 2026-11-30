@@ -1,0 +1,325 @@
+# Extensible Plugin-Based AI Agent Harness & Skill Runtime
+
+A model-agnostic, event-driven agent runtime ("harness") and **React Flow DAG Studio** built as a TypeScript monorepo. It turns cloud OpenAI-compatible LLMs (**Groq** and **NVIDIA NIM**) into a modular, containerized, multi-user, tool-using agent runtime with hybrid semantic `SKILL.md` loading, hot-reloaded plugins, prompt-injection taint guards, an immutable SQLite session DAG, and **Firebase Authentication (Google Sign-In)**.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Studio["DAG Studio UI\n(React Flow + Firebase Google Auth)"]
+  CLI["CLI Client\n(HARNESS_API_KEY)"]
+  FB["Firebase Auth\n(Google Sign-In & Emulator)"]
+  Server["Fastify API + SSE + Static UI\n(@agent-harness/server)"]
+  Auth["Auth & RBAC\n(@agent-harness/auth)"]
+  Kernel["Agent Kernel & Router\n(@agent-harness/core)"]
+  Skills["Hybrid Skill Loader\n(BM25 + NIM Embeddings Cache)"]
+  Sandbox["PolicyInterceptor, Taint Guard\n& SecretRedactor"]
+  Docker["DockerExecutor (--network=none)\nor LocalExecutor Fallback"]
+  Plugins["Hot-Loaded Plugins\n(git-auditor, fs-tools, test-runner)"]
+  Store["Immutable SQLite DAG\n(Branches, Diffs, Cost, Audit)"]
+  Groq["Groq Cloud API"]
+  NIM["NVIDIA NIM Cloud API\n(Chat + Embeddings)"]
+
+  Studio -->|"1. Sign in -> Firebase ID Token"| FB
+  Studio -->|"2. Fetch Bearer SSE + Replay + Export/Import"| Server
+  CLI -->|"Bearer hk_* API Key"| Server
+  Server --> Auth
+  Auth -->|"verifyIdToken / SHA-256 hk_*"| FB
+  Auth --> Store
+  Server --> Kernel
+  Kernel --> Skills
+  Skills -->|"Embed & cache miss"| NIM
+  Kernel -->|"beforeToolExecute (p10 Policy, p15 Taint)"| Sandbox
+  Sandbox --> Plugins
+  Plugins --> Docker
+  Kernel --> Store
+  Kernel -->|"Fast tool steps / fallback"| Groq
+  Kernel -->|"Complex reasoning / fallback"| NIM
+```
+
+---
+
+## Monorepo Layout
+
+```
+packages/
+  store/     # SQLite session DAG + branches, cost report, export/import, users, api_keys, audit_log
+  auth/      # Firebase Admin verifier, SHA-256 API keys, RBAC, Fastify plugin
+  sandbox/   # PolicyInterceptor, prompt-injection sanitizer/taint tracker, SecretRedactor, DockerExecutor
+  skills/    # SKILL.md YAML parser, BM25 + NimEmbeddingProvider hybrid matcher, SHA-256 disk cache
+  core/      # Typed EventBus hooks, state-machine AgentKernel, Groq/NIM/Mock router, chokidar plugins
+  server/    # Fastify HTTP + SSE + replay/export/import + static DAG Studio server
+  web/       # React + Vite + React Flow DAG Studio + Firebase Google Auth + RTL & Playwright E2E
+plugins/
+  git-auditor/         # Read-only git_status, git_log, git_diff
+  fs-tools/            # read_file, list_dir, write_file (high-risk approval gated)
+  test-runner-plugin/  # run_container_tests inside isolated DockerExecutor
+skills/
+  security-audit/SKILL.md
+  test-runner/SKILL.md
+  docker-debugging/SKILL.md
+  sql-optimization/SKILL.md
+  pr-review/SKILL.md
+examples/
+  cli.ts               # End-to-end demo client using HARNESS_API_KEY + SSE + DAG inspection
+scripts/
+  set-role.ts          # Assign Firebase custom claim role + revoke refresh tokens
+  smoke-live.ts        # Live Groq + NIM streaming, tool-call, and router fallback verification
+  smoke-emulator.ts    # Firebase Auth Emulator Google Sign-In + API key + CLI demo verification
+  secret-scan.mjs      # History-safe regex & high-entropy secret scanner for pre-commit and CI
+```
+
+---
+
+## Quickstart
+
+### 1. Install, Build, and Test
+
+```bash
+pnpm install
+pnpm -r build
+pnpm -r test
+```
+
+### 2. Configure Environment
+
+```bash
+cp .env.example .env
+```
+
+> **Credential Rotation Warning:** Local `.env` files are gitignored and must never be committed. If your repository archive or local `.env` was ever shared, **rotate your `GROQ_API_KEY`, `NVIDIA_API_KEY`, Firebase service account key, and `VITE_FIREBASE_API_KEY` immediately** following [`SECURITY.md`](./SECURITY.md). Also populate `VITE_FIREBASE_API_KEY` and `VITE_FIREBASE_APP_ID` in `.env` for live Firebase Google Sign-In in the Studio.
+
+For a zero-key local offline demo (runs on `127.0.0.1` only):
+
+```bash
+AUTH_DISABLED=true MOCK_PROVIDER=true pnpm demo
+```
+
+To run the Fastify server + built landing page (`http://127.0.0.1:3100/`) or Vite frontend dev server (`http://localhost:5173`):
+
+```bash
+# Terminal 1: Start harness API + landing page
+HOST=127.0.0.1 AUTH_DISABLED=true MOCK_PROVIDER=true pnpm --filter @agent-harness/server start
+
+# Optional Terminal 2: Hot-reloading web landing page & Firebase console
+pnpm dev:web
+```
+
+> **Security Guard:** `AUTH_DISABLED=true` is strictly refused unless `HOST=127.0.0.1`.
+
+---
+
+## Running with Cloud Model Providers
+
+### Groq Only (fast low-latency execution)
+```bash
+GROQ_API_KEY=gsk_... GROQ_MODEL=openai/gpt-oss-20b HOST=127.0.0.1 AUTH_DISABLED=true pnpm --filter @agent-harness/server start
+```
+
+### NVIDIA NIM Only (reasoning & planning)
+```bash
+NVIDIA_API_KEY=nvapi-... NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b HOST=127.0.0.1 AUTH_DISABLED=true pnpm --filter @agent-harness/server start
+```
+
+### Both Providers with Automatic Routing & Fallback
+Set both `GROQ_API_KEY` and `NVIDIA_API_KEY` in `.env`:
+- Complex reasoning prompts (e.g. `"Audit src/ for SQL injection"`, long inputs, planning tasks) route to **NVIDIA NIM**, automatically falling back to **Groq** on 429/5xx/timeout with exponential backoff.
+- Fast tool-routing and short turns route to **Groq**, automatically falling back to **NVIDIA NIM** on failure.
+
+---
+
+## Firebase Authentication Setup (Free Spark Plan)
+
+1. Go to the [Firebase Console](https://console.firebase.google.com/) and create a project (Spark plan is free).
+2. Navigate to **Build → Authentication → Sign-in method** and enable **Email/Password** and **Google**.
+3. Open **Project Settings → Service Accounts** and click **Generate new private key**.
+4. Configure `.env` using **either**:
+   - `GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json`, **or**
+   - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` (keep `\n` escaped in `.env`).
+5. Optional: set `BOOTSTRAP_ADMIN_EMAIL=you@yourdomain.com` so your first verified login automatically receives the `admin` claim.
+
+### Using the Firebase Auth Emulator (Local Dev / Testing)
+
+```bash
+firebase emulators:start --only auth
+```
+
+Then set in `.env`:
+
+```env
+FIREBASE_PROJECT_ID=demo-agent-harness
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
+```
+
+---
+
+## Assigning Roles (`scripts/set-role.ts`)
+
+Roles are stored in Firebase custom claims (`admin | user | viewer`) and mirrored into SQLite. Missing claims default to `viewer` (least privilege) unless `ALLOW_SELF_SERVE=true`.
+
+```bash
+pnpm set-role --email alice@example.com --role user
+pnpm set-role --uid firebaseUid123 --role admin
+```
+
+`scripts/set-role.ts` calls `setCustomUserClaims` and `revokeRefreshTokens` so the new role takes effect immediately upon token refresh.
+
+---
+
+## API Keys & Bearer SSE Streaming
+
+### Creating and Using a Harness API Key (`hk_...`)
+Creating an API key **requires a valid Firebase ID token** (`POST /auth/api-keys`). The plaintext secret is returned once and stored only as a SHA-256 hash (`prefix` + constant-time `timingSafeEqual` verification).
+
+```bash
+# 1. Create API key with a Firebase ID token
+curl -X POST http://127.0.0.1:3100/auth/api-keys \
+  -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"cli-agent","scopes":["sessions:read","sessions:write"],"expiresInDays":30}'
+
+# 2. Run the CLI demo with HARNESS_API_KEY
+HARNESS_API_KEY=hk_... HARNESS_SERVER_URL=http://127.0.0.1:3100 pnpm demo
+```
+
+### Bearer-Only Fetch SSE Flow
+Both **DAG Studio (`packages/web`)** and **`examples/cli.ts`** stream via `fetch` (`GET /sessions/:id/stream?runId=...` and `POST /sessions/:id/replay`) with `Authorization: Bearer <token>` headers — **zero tokens or tickets are ever placed in URLs**. Any `?token=`, `?apiKey=`, `?access_token=`, or `?ticket=` query parameter is rejected with HTTP `401`.
+
+---
+
+## Writing a Plugin or Skill
+
+### Plugin (`plugins/<name>/plugin.json` + `index.ts`)
+```json
+{
+  "plugin": "my-plugin",
+  "version": "0.1.0",
+  "permissions": {
+    "filesystem": ["read:./src/**"],
+    "network": ["deny:*"],
+    "shell": ["allow:git status"]
+  }
+}
+```
+Export `activate(ctx)` and register tools via `ctx.registerTool(...)` using `ctx.fs` / `ctx.shell` so all operations pass through `PolicyInterceptor` and `SecretRedactor`. Any edits inside `plugins/` hot-reload automatically via `chokidar`.
+
+### Skill (`skills/<name>/SKILL.md`)
+Include YAML frontmatter (`name`, one-line `description`, `triggers`, `tools`, `permissions`, `idleEvictSteps`) followed by step-by-step markdown instructions. Only `name` and `description` (~30 tokens) stay in the startup index; the body hydrates on demand when a user prompt matches via BM25 + trigger scoring and evicts after task completion or `N` idle steps.
+
+---
+
+## Threat Model Summary
+
+- **Auth & RBAC**: Server never trusts client-supplied roles; verifies Firebase ID tokens via `firebase-admin` (with `checkRevoked: true` on key/admin mutations), rejects unverified emails, uses SHA-256 + `timingSafeEqual` for `hk_` keys, returns `403` on non-admin access to `/admin/*`, `/plugins/:name/*` mutations, and `/providers`, and enforces strict ownership (`404` on cross-user access).
+- **SSE & Session Portability**: DAG Studio and CLI use fetch-based Bearer SSE (`Authorization` header only; zero tokens or tickets in URLs), while any query-string `?token=`, `?apiKey=`, `?access_token=`, or `?ticket=` parameter returns `401`. `GET /sessions/:id/export` passes bundles through `SecretRedactor`, and `POST /sessions/import` rejects cycles, re-keys ownership (`ownerUid` and `actorUid`) exclusively to the authenticated importer, and assigns fresh session/node IDs.
+- **Prompt-Injection Defenses**: Every tool output entering the LLM context is stripped of chat-template tokens (`<|im_start|>`, `<|system|>`, etc.), scanned for instruction-override phrases (`[PROMPT_INJECTION_FLAGGED]`), and wrapped in `<<<UNTRUSTED_TOOL_OUTPUT ...>>>` delimiters. `UntrustedTaintTracker` inspects `beforeToolExecute` (priority 15) and blocks high-risk tool calls whose arguments originate verbatim from prior untrusted tool outputs unless explicitly approved in the UI/API.
+- **Path Escapes & Container Isolation**: `PolicyInterceptor` (priority 10) normalizes paths, resolves symlinks (`realpathSync`) to block escapes, rejects `.env` / `.pem` / key access regardless of manifest, and delegates shell execution to `DockerExecutor` (`--network=none`, `--read-only` rootfs, `--cap-drop=ALL`, `no-new-privileges`, CPU/RAM/PIDs limits, non-root `65534:65534`, hard timeout kill, byte-capped stream truncation). In `docker-compose.yml`, `/var/run/docker.sock` is excluded by default and isolated behind the opt-in `docker-sandbox` profile because Docker socket access is root-equivalent on the host. When Docker is unavailable, `LocalExecutor` runs with `shell: false` and refuses high-risk shell tools unless approved.
+- **Data & Secret Exfiltration**: Child processes strip `GROQ_API_KEY`, `NVIDIA_API_KEY`, and `FIREBASE_PRIVATE_KEY` from env; `SecretRedactor` scrubs secret patterns from tool outputs, HTTP errors, SSE streams, exports, and the SQLite DAG. CLI demos and smoke scripts never print plaintext API keys or tokens.
+- **Audit Retention & Export**: `audit_log` retention is enforced via `AUDIT_RETENTION_DAYS` (default `90`). Admins can export filtered logs via `GET /admin/audit/export?format=json|csv` (with CSV formula-injection neutralization).
+- **Cost & Abuse Controls**: `GET /sessions/:id/cost-report` compares token/latency/USD costs per provider and branch; Helmet headers, strict `CORS_ORIGINS` allowlist, 1 MiB body caps, per-IP/per-uid rate limits, and per-user daily token budgets protect the server.
+
+---
+
+## Phase 2: Hybrid Semantic Skill Matching
+
+- **`NimEmbeddingProvider`** (`packages/skills/src/embeddings.ts`) calls NVIDIA NIM `/v1/embeddings` (`nvidia/nemotron-3.5-embed-1b`, configurable via `NVIDIA_EMBEDDING_MODEL`) with `input_type: "query" | "passage"`.
+- **On-disk embedding cache** (`SKILL_EMBEDDING_CACHE_PATH=./data/skill-embeddings-cache.json`) caches skill passage vectors keyed by `<model>:<sha256(content)>` to avoid re-embedding unchanged skills.
+- **Hybrid Matcher** (`harness.config.ts` -> `skillMatching`): combines normalized BM25 (`0.45`), trigger/name boosts (`0.25`), and cosine similarity (`0.30`). Falls back automatically to BM25-only whenever `NVIDIA_API_KEY` is missing or the embeddings request fails.
+- **Catalog Skills**: `security-audit`, `test-runner`, `docker-debugging`, `sql-optimization`, and `pr-review`.
+
+---
+
+## Phase 3: Real Docker Sandbox (`DockerExecutor`)
+
+- **Docker Requirements**: Docker Desktop / Docker Engine running (`\\.\pipe\docker_engine` on Windows or `/var/run/docker.sock` on Linux/macOS) with `node:22-alpine` (auto-pulled if missing).
+- **Modes (`SANDBOX_MODE=auto|docker|local`)**:
+  - `auto` (default): pings Docker Engine; uses `DockerExecutor` if reachable, otherwise falls back to `LocalExecutor` with a warning and requires explicit approval for high-risk shell tools.
+  - `DOCKER_SANDBOX_WORKSPACE_MODE=ro|cow`: read-only `/workspace:ro` bind mount or copy-on-write temporary workspace copy (automatically excluding `.git`, `node_modules`, `.env*`, and `*.pem`/`*.key`).
+- **End-to-End Container Test Flow**: `plugins/test-runner-plugin` exposes `run_container_tests` (`riskLevel: 'high'`) paired with `skills/test-runner/SKILL.md` to execute `node --test` inside the ephemeral container and clean up active containers on `app.close()`.
+
+---
+
+## Phase 4: React Flow DAG Studio
+
+The web studio (`packages/web`) renders an interactive 4-pane IDE served directly by Fastify (`/`) or via Vite dev proxy (`http://localhost:5173`):
+
+- **DAG Canvas (`@xyflow/react` + `@dagrejs/dagre`)**: Auto-laid-out node graph colored by branch with node-type badges, provider/token/latency chips, security/redaction alerts, auto-collapse/expand for long linear chains, minimap, zoom/pan, search (`Ctrl+K`), branch filtering, and a node-by-node timeline scrubber (`POST /sessions/:id/replay`).
+- **Real-Time Fetch Bearer SSE & Approvals**: Sends prompts via fetch-based Bearer SSE, streams live nodes onto the canvas with `skill_loaded`/`model_routed` annotations, and raises an accessible approval modal (highlighting prompt-injection taint warnings) when `approval_required` fires.
+- **Branching, Diff & Cost Comparison**: Right-click any node -> **Fork from here** with prompt/provider/model/skills overrides; inspect side-by-side branch diffs and Groq vs. NIM latency/token/USD comparison charts (`GET /sessions/:id/cost-report`).
+- **Portable Sessions & Admin Views**: Export/import DAG JSON bundles (`GET /sessions/:id/export`, `POST /sessions/import`, re-keyed to importer's `uid`), dark/light theme toggle, keyboard shortcuts (`Ctrl+K`, `Ctrl+Enter`, `ArrowLeft`/`ArrowRight`, `Escape`), and role-gated Admin views (Users & Roles, Audit Log filter + JSON/CSV export, Plugins, Skills, Providers).
+
+### Studio Screenshots
+
+![High-Risk Tool Approval Modal](docs/screenshots/approval-modal.png)
+![DAG Studio Canvas & Inspector](docs/screenshots/studio-dag.png)
+![Branch Diff & Groq vs NIM Cost Chart](docs/screenshots/branch-diff-cost.png)
+![Admin Governance & Audit Export](docs/screenshots/admin-panel.png)
+
+---
+
+## Deployment Notes
+
+### Web Studio Bundle (`packages/web/dist`)
+- **Firebase Hosting / Cloudflare Pages**: Build via `D:\npm-global\pnpm.cmd --filter @agent-harness/web build` and deploy `packages/web/dist`. Set `CORS_ORIGINS` on the API server to your hosting origin.
+- **Bundled with Fastify**: Fastify automatically serves `packages/web/dist` on `/` and `/assets/*` with dynamic same-origin CORS support.
+
+### API Server (`Dockerfile` & `docker-compose.yml`)
+```powershell
+# Default hardened deployment (no host Docker socket mounted, SANDBOX_MODE=local)
+docker compose up --build
+
+# OPT-IN ONLY: Enable Docker-in-Docker sibling container execution
+# WARNING: Mounting /var/run/docker.sock grants root-equivalent access to the host Docker daemon.
+$env:COMPOSE_PROFILES="docker-sandbox"; docker compose up --build harness-server-docker
+```
+Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data` for SQLite (`DB_PATH=/app/data/harness.db`) and Firebase Admin credentials set in environment variables (`AUTH_DISABLED=false`).
+
+---
+
+## Windows Commands Reference (`D:\npm-global\pnpm.cmd`)
+
+```powershell
+# Install, build, typecheck, lint, and unit/RTL tests
+D:\npm-global\pnpm.cmd install
+D:\npm-global\pnpm.cmd -r build
+D:\npm-global\pnpm.cmd -r typecheck
+D:\npm-global\pnpm.cmd run lint
+D:\npm-global\pnpm.cmd -r test
+
+# Playwright E2E against Firebase Auth Emulator (defaults to msedge on Windows, chromium elsewhere)
+D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
+# Optional: use bundled Playwright Chromium (requires `pnpm --filter @agent-harness/web exec playwright install chromium`)
+$env:PW_CHANNEL="chromium"; D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
+
+# Pre-commit hook & secret scanner
+git config core.hooksPath .githooks
+D:\npm-global\pnpm.cmd run secret-scan
+
+# Live cloud LLM verification (Groq + NIM + router fallback)
+D:\npm-global\pnpm.cmd smoke:live
+
+# Firebase Auth Emulator + API key + CLI demo smoke test
+D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd smoke:emulator"
+
+# Real Docker container sandbox tests (requires Docker Desktop)
+D:\npm-global\pnpm.cmd --filter @agent-harness/sandbox test
+D:\npm-global\pnpm.cmd --filter @agent-harness/server test
+
+# End-to-end CLI demo & local server + Studio dev
+D:\npm-global\pnpm.cmd demo
+$env:HOST="127.0.0.1"; D:\npm-global\pnpm.cmd --filter @agent-harness/server start
+D:\npm-global\pnpm.cmd dev:web
+```
+
+---
+
+## Changelog
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full Phase 1 -> Phase 4 release history. Highlights:
+
+1. **Updated live model defaults**: Replaced upstream `404` model IDs with `openai/gpt-oss-20b` (Groq), `nvidia/nemotron-3.5-lightning-30b-a3b` (NIM chat), and `nvidia/nemotron-3.5-embed-1b` (NIM embeddings).
+2. **Windows path-with-spaces spawning fix**: `scripts/smoke-emulator.ts` invokes `process.execPath` directly on `tsx/dist/cli.mjs` (`shell: false`).
+3. **Approval registration ordering & Mock delimiter unwrapping**: `AgentKernel.run` registers pending approvals before synchronous emit; `MockProvider` unwraps `<<<UNTRUSTED_TOOL_OUTPUT ...>>>`.
+4. **Phase 4 Studio & API fixes**: Preserved React Flow `measured` dimensions across live SSE updates in `DagCanvas`, allowed dynamic same-origin CORS for Vite assets in `packages/server`, excluded `snapshot` nodes from `getSessionCostReport` model call counts, preserved completed console logs in `sseReducer`, and redacted CLI/smoke API key output.
