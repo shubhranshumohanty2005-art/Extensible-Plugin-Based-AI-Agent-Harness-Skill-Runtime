@@ -12,11 +12,14 @@ describe('Phase 3: DockerExecutor Hardened Container Sandbox', () => {
 
   beforeAll(async () => {
     const probe = new DockerExecutor();
-    dockerAvailable = await probe.isAvailable(2000);
+    dockerAvailable = await probe.isAvailable(4000, 2);
     if (!dockerAvailable) {
+      if (process.env.REQUIRE_DOCKER === '1' || process.env.REQUIRE_DOCKER === 'true') {
+        throw new Error('Docker daemon is required (REQUIRE_DOCKER=1) but did not respond to ping.');
+      }
       console.warn('[docker.test] Docker daemon unavailable — skipping live Docker container tests.');
     }
-  });
+  }, 20000);
 
   afterEach(async () => {
     while (cleanups.length > 0) {

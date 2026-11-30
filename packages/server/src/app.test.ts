@@ -455,8 +455,11 @@ describe('Fastify Server Auth, RBAC, Isolation, SSE Tickets & Rate Limits', () =
 
   it('executes test-runner skill flow inside Docker container end-to-end when Docker is available', async () => {
     const dockerProbe = new DockerExecutor({ image: 'node:22-alpine', workspaceMode: 'cow' });
-    const dockerReady = await dockerProbe.isAvailable(1500);
+    const dockerReady = await dockerProbe.isAvailable(4000, 2);
     if (!dockerReady) {
+      if (process.env.REQUIRE_DOCKER === '1' || process.env.REQUIRE_DOCKER === 'true') {
+        throw new Error('Docker daemon is required (REQUIRE_DOCKER=1) but did not respond to ping.');
+      }
       return;
     }
 

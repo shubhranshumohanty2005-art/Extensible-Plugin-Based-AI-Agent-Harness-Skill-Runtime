@@ -183,18 +183,29 @@ export class DockerExecutor implements Executor {
     return this.docker;
   }
 
-  async isAvailable(timeoutMs = 2000): Promise<boolean> {
-    try {
-      await Promise.race([
-        this.docker.ping(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Docker ping timeout')), timeoutMs)
-        ),
-      ]);
-      return true;
-    } catch {
-      return false;
+  async isAvailable(timeoutMs = 4000, retries = 2): Promise<boolean> {
+    const attempts = Math.max(1, 1 + retries);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.docker.ping(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Docker ping timeout')), timeoutMs);
+          }),
+        ]);
+        return true;
+      } catch {
+        if (attempt + 1 < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
     }
+    return false;
   }
 
   async ensureImage(): Promise<void> {
