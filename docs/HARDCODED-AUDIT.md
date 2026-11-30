@@ -9,29 +9,29 @@ Generated in Step 1 across all tracked repository files prior to migrating confi
 
 ---
 
-## 1. Absolute Paths (`D:\npm-global`, user/OS paths)
+## 1. Absolute Paths (Developer npm prefix & user/OS paths)
 | File | Line(s) | Hardcoded Value | Action / Justification |
 | --- | --- | --- | --- |
-| `run.bat` | 209–213 | `D:\npm-global\pnpm.cmd` | Fix in Step 5: resolve via `HARNESS_PNPM` override and dynamic `PATH` scan |
-| `run.bat` | 436–437 | `D:\npm-global\firebase.cmd` | Fix in Step 5: resolve via `HARNESS_FIREBASE` override and `where firebase` |
-| `README.md` | 161, 165–166, 296, 312–354 | `D:\npm-global\...`, `C:\Users\<you>\...` | Fix in Step 5: use `pnpm` / `firebase` and portable path placeholders |
-| `CONTRIBUTING.md` | 9, 12, 15, 84–85 | `D:\npm-global\pnpm.cmd` | Fix in Step 5: replace with portable `pnpm` commands |
-| `SECURITY.md` | 65 | `D:\npm-global\pnpm.cmd run secret-scan` | Fix in Step 5: replace with `pnpm run secret-scan` |
-| `docs/MANUAL-TEST.md` | 16–17, 59–60 | `D:\npm-global\pnpm.cmd`, `D:\npm-global\firebase.cmd` | Fix in Step 5: replace with portable CLI commands |
+| `run.bat` | 209–213 | `<custom-npm-prefix>/pnpm.cmd` | Fix in Step 5: resolve via `HARNESS_PNPM` override and dynamic `PATH` scan |
+| `run.bat` | 436–437 | `<custom-npm-prefix>/firebase.cmd` | Fix in Step 5: resolve via `HARNESS_FIREBASE` override and `where firebase` |
+| `README.md` | 161, 165–166, 296, 312–354 | `<custom-npm-prefix>/...`, `<USER_HOME>/...` | Fix in Step 5: use `pnpm` / `firebase` and portable path placeholders |
+| `CONTRIBUTING.md` | 9, 12, 15, 84–85 | `<custom-npm-prefix>/pnpm.cmd` | Fix in Step 5: replace with portable `pnpm` commands |
+| `SECURITY.md` | 65 | `<custom-npm-prefix>/pnpm.cmd run secret-scan` | Fix in Step 5: replace with `pnpm run secret-scan` |
+| `docs/MANUAL-TEST.md` | 16–17, 59–60 | `<custom-npm-prefix>/pnpm.cmd`, `<custom-npm-prefix>/firebase.cmd` | Fix in Step 5: replace with portable CLI commands |
 
 ## 2. Firebase Project IDs & App Metadata
 | File | Line(s) | Hardcoded Value | Action / Justification |
 | --- | --- | --- | --- |
-| `.env.example` | 34, 42–45 | `extensible-plugin-based-ai`, `971958392844` | Justified: `.env.example` template placeholders (clarify as placeholders in Step 5) |
-| `.github/workflows/ci.yml` | 95 | `--project extensible-plugin-based-ai` | Fix in Step 5: read `FIREBASE_PROJECT_ID` from env with fallback |
-| `packages/web/src/firebase.ts` | 24–27 | `'extensible-plugin-based-ai...'`, `'971958392844'` | Fix in Step 2/5: read from runtime `/auth/config` + `VITE_FIREBASE_*` without silent fallback IDs |
-| `packages/web/src/firebase.test.ts` | 6–7 | `'extensible-plugin-based-ai'` | Fix in Step 5: test against injected/env config |
-| `packages/web/e2e/studio.spec.ts` | 173 | `FIREBASE_PROJECT_ID: 'extensible-plugin-based-ai'` | Fix in Step 5: read `process.env.FIREBASE_PROJECT_ID` dynamically |
-| `run.bat` | 458 | `--project extensible-plugin-based-ai` | Fix in Step 5: read `FIREBASE_PROJECT_ID` from `.env` or env |
-| `scripts/smoke-emulator.ts` | 64 | `process.env.FIREBASE_PROJECT_ID?.trim() \|\| 'extensible-plugin-based-ai'` | Fix in Step 5: require/read from `.env` or generic demo project ID when unset |
-| `README.md` | 157, 181 | `extensible-plugin-based-ai`, `demo-agent-harness` | Fix in Step 5: clarify placeholder vs `.env` lookup |
-| `SECURITY.md` | 38 | `extensible-plugin-based-ai` | Fix in Step 5: `<your-firebase-project-id>` |
-| `docs/MANUAL-TEST.md` | 27, 60 | `extensible-plugin-based-ai` | Fix in Step 5: `<FIREBASE_PROJECT_ID>` |
+| `.env.example` | 34, 42–45 | `<legacy-firebase-project-id>`, `<legacy-sender-id>` | Justified: `.env.example` template placeholders (clarify as placeholders in Step 5) |
+| `.github/workflows/ci.yml` | 95 | `--project <legacy-firebase-project-id>` | Fix in Step 5: read `FIREBASE_PROJECT_ID` from env with fallback |
+| `packages/web/src/firebase.ts` | 24–27 | `'<legacy-firebase-project-id>...'`, `'<legacy-sender-id>'` | Fix in Step 2/5: read from runtime `/auth/config` + `VITE_FIREBASE_*` without silent fallback IDs |
+| `packages/web/src/firebase.test.ts` | 6–7 | `'<legacy-firebase-project-id>'` | Fix in Step 5: test against injected/env config |
+| `packages/web/e2e/studio.spec.ts` | 173 | `FIREBASE_PROJECT_ID: '<legacy-firebase-project-id>'` | Fix in Step 5: read `process.env.FIREBASE_PROJECT_ID` dynamically |
+| `run.bat` | 458 | `--project <legacy-firebase-project-id>` | Fix in Step 5: read `FIREBASE_PROJECT_ID` from `.env` or env |
+| `scripts/smoke-emulator.ts` | 64 | `process.env.FIREBASE_PROJECT_ID?.trim() \|\| '<legacy-firebase-project-id>'` | Fix in Step 5: require/read from `.env` or generic demo project ID when unset |
+| `README.md` | 157, 181 | `<legacy-firebase-project-id>`, `demo-agent-harness` | Fix in Step 5: clarify placeholder vs `.env` lookup |
+| `SECURITY.md` | 38 | `<legacy-firebase-project-id>` | Fix in Step 5: `<your-firebase-project-id>` |
+| `docs/MANUAL-TEST.md` | 27, 60 | `<legacy-firebase-project-id>` | Fix in Step 5: `<FIREBASE_PROJECT_ID>` |
 
 ## 3. Ports and Hosts
 | File | Line(s) | Hardcoded Value | Action / Justification |
