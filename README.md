@@ -1,5 +1,9 @@
 # Extensible Plugin-Based AI Agent Harness & Skill Runtime
 
+[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22.0.0-339933.svg)](./package.json)
+
 A model-agnostic, event-driven agent runtime ("harness") and **React Flow DAG Studio** built as a TypeScript monorepo. It turns cloud OpenAI-compatible LLMs (**Groq** and **NVIDIA NIM**) into a modular, containerized, multi-user, tool-using agent runtime with hybrid semantic `SKILL.md` loading, hot-reloaded plugins, prompt-injection taint guards, an immutable SQLite session DAG, and **Firebase Authentication (Google Sign-In)**.
 
 ---
@@ -83,7 +87,7 @@ Requires **Node.js >= 22.0.0** (Node `22` LTS is tested in CI and Docker; matchi
 > **Linux Container / Docker-in-Docker Note**: Running `./run.sh check` inside a plain Linux container without a mounted `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests in `docker.test.ts` and `app.test.ts` unless a Docker daemon is reachable. When Docker Engine *is* reachable (host Linux/macOS/Windows or CI `ubuntu-latest`), `run.sh check` / `run.bat check` automatically export `REQUIRE_DOCKER=1` so container tests are mandatory.
 
 ```bash
-git clone <your-repo-url> agent-harness
+git clone https://github.com/OWNER/REPO.git agent-harness
 cd agent-harness
 
 # Windows launcher (PowerShell / CMD) or POSIX launcher (Linux / macOS / Git Bash)

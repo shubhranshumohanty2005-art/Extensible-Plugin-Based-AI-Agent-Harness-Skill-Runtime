@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a reproducible bug in the kernel, sandbox, server, plugins, skills, or DAG Studio
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for taking the time to file a bug report. Please never include API keys, `.env` files, or Firebase credentials.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the observed vs expected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Package / Area
+      options:
+        - "@agent-harness/core"
+        - "@agent-harness/server"
+        - "@agent-harness/sandbox"
+        - "@agent-harness/auth"
+        - "@agent-harness/skills"
+        - "@agent-harness/store"
+        - "@agent-harness/web"
+        - "plugins / skills / scripts"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Start Studio or run command...
+        2. Send prompt / request...
+        3. Observed error...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node.js version, pnpm version, and Docker status (`SANDBOX_MODE`).
+      placeholder: |
+        - OS: Ubuntu 24.04 / macOS / Windows 11
+        - Node: v22.x
+        - pnpm: 12.23.0
+        - Docker: running / unavailable
+    validations:
+      required: true
