@@ -373,12 +373,16 @@ mode_docker() {
   local sub="${1:-up}"
   docker build -t agent-harness:local .
   if [ "$sub" = "probe" ]; then
-    local probe_name="harness-probe-$$"
+    DOCKER_PROBE_NAME="harness-probe-$$"
     local probe_port="${HARNESS_PROBE_PORT:-13199}"
-    cleanup_probe() { docker rm -f "$probe_name" >/dev/null 2>&1 || true; }
+    cleanup_probe() {
+      if [ -n "${DOCKER_PROBE_NAME:-}" ]; then
+        docker rm -f "$DOCKER_PROBE_NAME" >/dev/null 2>&1 || true
+      fi
+    }
     trap cleanup_probe EXIT
     cleanup_probe
-    docker run -d --rm --name "$probe_name" -p "${probe_port}:3100" \
+    docker run -d --rm --name "$DOCKER_PROBE_NAME" -p "${probe_port}:3100" \
       -e FIREBASE_PROJECT_ID=demo-probe \
       -e FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
       -e MOCK_PROVIDER=true \
@@ -401,7 +405,7 @@ mode_docker() {
       sleep 0.5
     done
     if [ "$ready" != "1" ]; then
-      docker logs "$probe_name" >&2 || true
+      docker logs "$DOCKER_PROBE_NAME" >&2 || true
       echo "[ERROR] Docker container boot probe failed." >&2
       return 1
     fi

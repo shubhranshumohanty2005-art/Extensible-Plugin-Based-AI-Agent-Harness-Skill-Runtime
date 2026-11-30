@@ -8,13 +8,11 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-and-test:
-    if: github.event_name != 'workflow_dispatch'
+  build-test-and-docker:
     runs-on: ubuntu-latest
     env:
-      # Keep CI isolated from live cloud LLM APIs, Playwright, and local Docker daemon
-      SANDBOX_MODE: local
       MOCK_PROVIDER: "true"
+      REQUIRE_DOCKER: "1"
 
     steps:
       - name: Checkout repository
@@ -37,9 +35,8 @@ jobs:
       - name: Run repository secret scan
         run: pnpm run secret-scan
 
-      - name: Audit production dependencies (non-blocking)
-        run: pnpm audit --prod
-        continue-on-error: true
+      - name: Audit production dependencies (fail on high/critical)
+        run: pnpm audit --prod --audit-level=high
 
       - name: Build workspace
         run: pnpm -r build
@@ -49,10 +46,16 @@ jobs:
           pnpm -r typecheck
           pnpm run lint
 
-      - name: Run unit & integration tests (excludes live LLM, Playwright & Docker daemon)
+      - name: Pre-pull sandbox runtime image for Docker tests
+        run: docker pull node:22-alpine
+
+      - name: Run unit, API, web & Docker sandbox tests
         run: pnpm -r test
 
-  e2e-emulator:
+      - name: Docker build & container boot probe
+        run: ./run.sh docker probe
+
+  live-smoke-and-e2e:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
@@ -89,7 +92,14 @@ jobs:
       - name: Build workspace
         run: pnpm -r build
 
-      - name: Install Firebase CLI and run Playwright Studio E2E under Auth Emulator
+      - name: Run live Groq/NIM smoke test (skipped when repository secrets are absent)
+        if: ${{ secrets.GROQ_API_KEY != '' || secrets.NVIDIA_API_KEY != '' }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: pnpm smoke:live
+
+      - name: Install Firebase CLI and run Auth Emulator + Playwright Studio E2E
         run: |
           npm install -g firebase-tools
-          firebase emulators:exec --only auth --project "${{ vars.FIREBASE_PROJECT_ID || 'demo-agent-harness' }}" "pnpm --filter @agent-harness/web test:e2e"
+          firebase emulators:exec --only auth --project "${{ vars.FIREBASE_PROJECT_ID || 'demo-agent-harness' }}" "sh scripts/e2e-exec.sh"
