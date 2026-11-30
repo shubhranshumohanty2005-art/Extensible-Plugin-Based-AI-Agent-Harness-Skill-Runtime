@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security Vulnerability (Private Report)
-    url: https://github.com/OWNER/REPO/security/advisories/new
+    url: https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime/security/advisories/new
     about: Please report security issues privately per SECURITY.md rather than opening a public issue.

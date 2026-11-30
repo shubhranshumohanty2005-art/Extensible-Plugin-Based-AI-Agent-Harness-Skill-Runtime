@@ -1,6 +1,6 @@
 # Extensible Plugin-Based AI Agent Harness & Skill Runtime
 
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22.0.0-339933.svg)](./package.json)
 
@@ -87,7 +87,7 @@ Requires **Node.js >= 22.0.0** (Node `22` LTS is tested in CI and Docker; matchi
 > **Linux & Docker-in-Docker Note**: Running `./run.sh check` on a Linux host (including GitHub Actions `ubuntu-latest`) or inside `node:22-bookworm` with `-v /var/run/docker.sock:/var/run/docker.sock`, `docker.io` CLI, and a host-shared `-v /tmp/harness-dind:/tmp/harness-dind -e TMPDIR=/tmp/harness-dind` passes all **68/68** tests with `REQUIRE_DOCKER=1` and zero skips (`DockerExecutor` sets world-readable traversal permissions on POSIX CoW copies so UID `65534:65534` can execute workspace tests). Running inside an isolated container *without* `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests.
 
 ```bash
-git clone https://github.com/OWNER/REPO.git agent-harness
+git clone https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime.git agent-harness
 cd agent-harness
 
 # Windows launcher (PowerShell / CMD) or POSIX launcher (Linux / macOS / Git Bash)
