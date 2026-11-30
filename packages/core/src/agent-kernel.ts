@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import type { HarnessStore } from '@agent-harness/store';
 import {
   PolicyInterceptor,
@@ -11,7 +13,7 @@ import { EventBus } from './event-bus.js';
 import { repairToolCallJson } from './providers.js';
 import { ModelRouter } from './router.js';
 import { ToolRegistry } from './tool-registry.js';
-import type { AgentState, ChatMessage, RunActor } from './types.js';
+import type { AgentState, ChatMessage, McpToolDefinition, RunActor } from './types.js';
 
 export interface AgentKernelConfig {
   maxSteps: number;
@@ -19,6 +21,135 @@ export interface AgentKernelConfig {
   dailyTokenBudget: number;
   workspaceRoot: string;
   blockTaintedHighRiskWithoutPreApproval?: boolean;
+  systemPrompt?: string;
+  toolTimeoutMs?: number;
+  stepTimeoutMs?: number;
+  runTimeoutMs?: number;
+  stallTimeoutMs?: number;
+  maxToolOutputChars?: number;
+  maxDirEntries?: number;
+  historyCompactAfterMessages?: number;
+  budgetWarnRatio?: number;
+  loopIdenticalThreshold?: number;
+  loopNoNewInfoSteps?: number;
+}
+
+const DEFAULT_BASE_SYSTEM_PROMPT = [
+  'You are a careful, tool-using AI agent running inside a sandboxed runtime.',
+  'Use only verified tool outputs and never invent file contents or execution results.',
+  'Stop exploring as soon as you have verified evidence, or call the finish tool with your concise answer.',
+].join(' ');
+
+const FINISH_TOOL_DEF: McpToolDefinition = {
+  name: 'finish',
+  description: 'Complete the run with a final concise answer once findings or requested edits are verified.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: { type: 'string', description: 'Final concise response to return to the user' },
+    },
+    required: ['summary'],
+    additionalProperties: false,
+  },
+};
+
+function stableStringify(val: unknown): string {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map((v) => stableStringify(v)).join(',')}]`;
+  const entries = Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
+}
+
+function truncateToolOutput(serialized: string, maxChars: number): string {
+  if (serialized.length <= maxChars) return serialized;
+  const omitted = serialized.length - maxChars;
+  return `${serialized.slice(0, maxChars)}\n... [truncated ${omitted} chars]`;
+}
+
+function compactMessages(messages: ChatMessage[], compactAfter: number): ChatMessage[] {
+  if (messages.length <= compactAfter) return messages;
+  const keepTailStart = Math.max(1, messages.length - 6);
+  return messages.map((msg, idx) => {
+    if (idx === 0 || idx >= keepTailStart || msg.role !== 'tool') {
+      return msg;
+    }
+    if (msg.content.length <= 320) return msg;
+    const firstLine = msg.content.split(/\r?\n/).find((l) => l.trim().length > 0)?.slice(0, 140) ?? '';
+    return {
+      ...msg,
+      content: `[compacted tool output (${msg.content.length} chars) for ${msg.name ?? 'tool'}: ${firstLine}]`,
+    };
+  });
+}
+
+function computeWriteDiffPreview(
+  workspaceRoot: string,
+  relPath: string,
+  nextContent: string,
+  redactor: SecretRedactor
+): string {
+  const absRoot = path.resolve(workspaceRoot);
+  const absTarget = path.resolve(absRoot, relPath);
+  const relCheck = path.relative(absRoot, absTarget);
+  let oldLines: string[] = [];
+  let isNew = true;
+  if (
+    relCheck !== '..' &&
+    !relCheck.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relCheck) &&
+    existsSync(absTarget) &&
+    statSync(absTarget).isFile()
+  ) {
+    isNew = false;
+    oldLines = readFileSync(absTarget, 'utf8').split(/\r?\n/);
+  }
+  const newLines = nextContent.split(/\r?\n/);
+  const diffLines = [
+    `--- ${isNew ? '/dev/null' : `a/${relPath}`}`,
+    `+++ b/${relPath}`,
+    `@@ -${isNew ? 0 : 1},${oldLines.length} +1,${newLines.length} @@`,
+  ];
+  for (const line of oldLines.slice(0, 40)) {
+    diffLines.push(`-${line}`);
+  }
+  if (oldLines.length > 40) {
+    diffLines.push(`... (${oldLines.length - 40} more removed lines)`);
+  }
+  for (const line of newLines.slice(0, 60)) {
+    diffLines.push(`+${line}`);
+  }
+  if (newLines.length > 60) {
+    diffLines.push(`... (${newLines.length - 60} more added lines)`);
+  }
+  return redactor.redactString(diffLines.join('\n'));
+}
+
+async function runWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 export interface AgentRunRequest {
@@ -224,8 +355,45 @@ export class AgentKernel {
     let steps = 0;
     let totalTokens = 0;
     let finalText = '';
+    let lastAssistantText = '';
+    let lastProgressAt = Date.now();
+    let timedOutRun = false;
+
+    const cfg = this.config;
+    const toolTimeoutMs = cfg.toolTimeoutMs ?? 15_000;
+    const stepTimeoutMs = cfg.stepTimeoutMs ?? 60_000;
+    const runTimeoutMs = cfg.runTimeoutMs ?? 300_000;
+    const stallTimeoutMs = cfg.stallTimeoutMs ?? 30_000;
+    const maxToolOutputChars = cfg.maxToolOutputChars ?? 8_000;
+    const maxDirEntries = cfg.maxDirEntries ?? 100;
+    const historyCompactAfter = cfg.historyCompactAfterMessages ?? 14;
+    const budgetWarnRatio = cfg.budgetWarnRatio ?? 0.8;
+    const loopIdenticalThreshold = cfg.loopIdenticalThreshold ?? 3;
+    const loopNoNewInfoSteps = cfg.loopNoNewInfoSteps ?? 4;
+
+    const runAbortCtrl = new AbortController();
+    const onExternalAbort = () => runAbortCtrl.abort();
+    if (request.signal) {
+      if (request.signal.aborted) {
+        runAbortCtrl.abort();
+      } else {
+        request.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    const runTimeoutHandle =
+      runTimeoutMs > 0
+        ? setTimeout(() => {
+            timedOutRun = true;
+            runAbortCtrl.abort();
+          }, runTimeoutMs)
+        : null;
+    runTimeoutHandle?.unref?.();
 
     const setState = (next: AgentState, step: number) => {
+      if (next !== 'STALLED') {
+        lastProgressAt = Date.now();
+      }
       state = next;
       this.eventBus.emitEvent({
         type: 'state_change',
@@ -236,6 +404,39 @@ export class AgentKernel {
         step,
       });
     };
+
+    const markProgress = () => {
+      lastProgressAt = Date.now();
+      if (state === 'STALLED') {
+        setState('THINKING', steps);
+      }
+    };
+
+    const stallTimer =
+      stallTimeoutMs > 0
+        ? setInterval(() => {
+            if (
+              (state === 'THINKING' || state === 'AWAITING_TOOL') &&
+              Date.now() - lastProgressAt >= stallTimeoutMs
+            ) {
+              setState('STALLED', steps);
+            }
+          }, Math.min(2_000, Math.max(250, Math.floor(stallTimeoutMs / 3))))
+        : null;
+    stallTimer?.unref?.();
+
+    const cleanupTimers = () => {
+      if (stallTimer) clearInterval(stallTimer);
+      if (runTimeoutHandle) clearTimeout(runTimeoutHandle);
+      if (request.signal) {
+        request.signal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    const buildSystemPrompt = () =>
+      [cfg.systemPrompt?.trim() || DEFAULT_BASE_SYSTEM_PROMPT, this.skills.renderSystemSkillContext()]
+        .filter(Boolean)
+        .join('\n\n');
 
     try {
       this.eventBus.emitEvent({
@@ -266,20 +467,12 @@ export class AgentKernel {
         });
       }
 
-      const baseSystemPrompt = [
-        'You are a careful, tool-using AI agent running inside a sandboxed runtime.',
-        'Use only verified tool outputs and never invent file contents or execution results.',
-        this.skills.renderSystemSkillContext(),
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
       const startHookPayload = {
         sessionId,
         runId,
         actor,
         prompt,
-        systemPrompt: baseSystemPrompt,
+        systemPrompt: buildSystemPrompt(),
       };
       const startHook = await this.eventBus.runHook('onSessionStart', startHookPayload);
       if (startHook.blocked) {
@@ -322,27 +515,140 @@ export class AgentKernel {
         ...wrappedHistory,
       ];
 
-      while (steps < this.config.maxSteps) {
-        if (request.signal?.aborted) {
-          throw new Error('Agent run aborted');
+      let budgetWarned = false;
+      let lastToolSig = '';
+      let consecutiveIdentical = 0;
+      let noNewInfoSteps = 0;
+      const seenToolDigests = new Set<string>();
+      let terminatedReason: string | null = null;
+
+      const buildToolsForModel = (): McpToolDefinition[] => {
+        const regTools = this.registry.toMcpTools();
+        if (regTools.some((t) => t.name === 'finish')) {
+          return regTools;
         }
-        if (totalTokens >= this.config.runTokenBudget) {
-          throw new Error(`Run token budget exceeded (${totalTokens}/${this.config.runTokenBudget})`);
+        return [...regTools, FINISH_TOOL_DEF];
+      };
+
+      const runForcedSummaryCall = async (reasonNote: string): Promise<string> => {
+        activeMessages.push({
+          role: 'system',
+          content: `${reasonNote} Do NOT call any more tools. Provide your best concise final answer using only already verified evidence.`,
+        });
+        const compacted = compactMessages(activeMessages, historyCompactAfter);
+        try {
+          const summaryRes = await runWithTimeout(
+            this.router.completeWithFallback(
+              compacted,
+              [],
+              {
+                sessionId,
+                runId,
+                prompt,
+                step: steps,
+                messageCount: compacted.length,
+                preferredProvider: request.preferredProvider ?? session.defaultProvider ?? undefined,
+                preferredModel: request.preferredModel ?? session.defaultModel ?? undefined,
+              },
+              {
+                signal: runAbortCtrl.signal,
+                onTextDelta: (text) => {
+                  markProgress();
+                  this.eventBus.emitEvent({
+                    type: 'text_delta',
+                    sessionId,
+                    runId,
+                    timestamp: Date.now(),
+                    text,
+                  });
+                },
+              }
+            ),
+            stepTimeoutMs,
+            'Forced summary step'
+          );
+          const sumTokens = summaryRes.tokensIn + summaryRes.tokensOut;
+          totalTokens += sumTokens;
+          if (sumTokens > 0) this.store.incrementDailyTokens(actor.uid, sumTokens);
+          const textOut = summaryRes.text.trim();
+          if (textOut) {
+            const sumNode = this.store.appendNode({
+              sessionId,
+              parentId: headNodeId,
+              type: 'model',
+              payload: { content: textOut },
+              provider: summaryRes.provider,
+              model: summaryRes.model,
+              tokensIn: summaryRes.tokensIn,
+              tokensOut: summaryRes.tokensOut,
+              latencyMs: summaryRes.latencyMs,
+              actorUid: actor.uid,
+              branchLabel,
+            });
+            headNodeId = sumNode.id;
+            return textOut;
+          }
+        } catch {
+          // Fall back gracefully if summary model call fails or times out
         }
+        return lastAssistantText
+          ? `${lastAssistantText}\n\n[${reasonNote}]`
+          : `Run stopped early (${reasonNote}).`;
+      };
+
+      while (steps < cfg.maxSteps) {
+        if (runAbortCtrl.signal.aborted) {
+          if (request.signal?.aborted) {
+            terminatedReason = 'cancelled';
+            break;
+          }
+          if (timedOutRun) {
+            finalText = await runForcedSummaryCall(`Run wall-clock timeout (${runTimeoutMs}ms) reached.`);
+            terminatedReason = 'timeout';
+            break;
+          }
+        }
+
         const dailyUsed = this.store.getDailyTokens(actor.uid);
-        if (dailyUsed >= this.config.dailyTokenBudget) {
-          throw new Error(`Daily token budget exceeded (${dailyUsed}/${this.config.dailyTokenBudget})`);
+        if (dailyUsed >= cfg.dailyTokenBudget) {
+          if (steps > 0) {
+            finalText = lastAssistantText
+              ? `${lastAssistantText}\n\n[Partial result: daily token budget reached (${dailyUsed}/${cfg.dailyTokenBudget})]`
+              : `Daily token budget reached (${dailyUsed}/${cfg.dailyTokenBudget}).`;
+            terminatedReason = 'daily_budget';
+            break;
+          }
+          throw new Error(`Daily token budget exceeded (${dailyUsed}/${cfg.dailyTokenBudget})`);
+        }
+
+        if (totalTokens >= cfg.runTokenBudget) {
+          this.eventBus.emitEvent({
+            type: 'budget_update',
+            sessionId,
+            runId,
+            timestamp: Date.now(),
+            totalTokens,
+            runTokenBudget: cfg.runTokenBudget,
+            ratio: totalTokens / cfg.runTokenBudget,
+            warning: `Run token budget reached (${totalTokens}/${cfg.runTokenBudget}); returning partial summary.`,
+          });
+          finalText = lastAssistantText
+            ? `${lastAssistantText}\n\n[Partial result: run token budget reached (${totalTokens}/${cfg.runTokenBudget})]`
+            : `Run token budget reached (${totalTokens}/${cfg.runTokenBudget}). Returning partial results collected across ${steps} step(s).`;
+          terminatedReason = 'run_budget';
+          break;
         }
 
         setState('THINKING', steps);
 
-        const mcpTools = this.registry.toMcpTools();
+        const compactedMessages = compactMessages(activeMessages, historyCompactAfter);
+        const mcpTools = buildToolsForModel();
         const beforeModelPayload = {
           sessionId,
           runId,
           step: steps,
           actor,
-          messages: activeMessages,
+          messages: compactedMessages,
           tools: mcpTools,
         };
         const beforeModelHook = await this.eventBus.runHook('beforeModelCall', beforeModelPayload);
@@ -358,37 +664,65 @@ export class AgentKernel {
           throw new Error(`Blocked by beforeModelCall hook: ${beforeModelHook.reason}`);
         }
 
-        const completion = await this.router.completeWithFallback(
-          beforeModelPayload.messages,
-          beforeModelPayload.tools,
-          {
-            sessionId,
-            runId,
-            prompt,
-            step: steps,
-            messageCount: beforeModelPayload.messages.length,
-            preferredProvider: request.preferredProvider ?? session.defaultProvider ?? undefined,
-            preferredModel: request.preferredModel ?? session.defaultModel ?? undefined,
-          },
-          {
-            signal: request.signal,
-            onTextDelta: (text) => {
-              this.eventBus.emitEvent({
-                type: 'text_delta',
-                sessionId,
-                runId,
-                timestamp: Date.now(),
-                text,
-              });
+        const completion = await runWithTimeout(
+          this.router.completeWithFallback(
+            beforeModelPayload.messages,
+            beforeModelPayload.tools,
+            {
+              sessionId,
+              runId,
+              prompt,
+              step: steps,
+              messageCount: beforeModelPayload.messages.length,
+              preferredProvider: request.preferredProvider ?? session.defaultProvider ?? undefined,
+              preferredModel: request.preferredModel ?? session.defaultModel ?? undefined,
             },
-          }
+            {
+              signal: runAbortCtrl.signal,
+              onTextDelta: (text) => {
+                markProgress();
+                this.eventBus.emitEvent({
+                  type: 'text_delta',
+                  sessionId,
+                  runId,
+                  timestamp: Date.now(),
+                  text,
+                });
+              },
+            }
+          ),
+          stepTimeoutMs,
+          `Model step ${steps}`
         );
 
+        markProgress();
         const stepTokens = completion.tokensIn + completion.tokensOut;
         totalTokens += stepTokens;
         if (stepTokens > 0) {
           this.store.incrementDailyTokens(actor.uid, stepTokens);
         }
+
+        const budgetRatio = cfg.runTokenBudget > 0 ? totalTokens / cfg.runTokenBudget : 0;
+        let budgetWarning: string | undefined;
+        if (!budgetWarned && budgetRatio >= budgetWarnRatio) {
+          budgetWarned = true;
+          const pct = Math.min(100, Math.round(budgetRatio * 100));
+          budgetWarning = `Token budget is at ${pct}% (${totalTokens}/${cfg.runTokenBudget}). Wrap up now.`;
+          activeMessages.push({
+            role: 'system',
+            content: `${budgetWarning} Stop exploring new files and produce your final concise answer now.`,
+          });
+        }
+        this.eventBus.emitEvent({
+          type: 'budget_update',
+          sessionId,
+          runId,
+          timestamp: Date.now(),
+          totalTokens,
+          runTokenBudget: cfg.runTokenBudget,
+          ratio: budgetRatio,
+          ...(budgetWarning ? { warning: budgetWarning } : {}),
+        });
 
         const afterModelPayload = {
           sessionId,
@@ -414,6 +748,10 @@ export class AgentKernel {
             reason: afterModelHook.reason,
           });
           throw new Error(`Blocked by afterModelCall hook: ${afterModelHook.reason}`);
+        }
+
+        if (afterModelPayload.text.trim()) {
+          lastAssistantText = afterModelPayload.text.trim();
         }
 
         const modelNode = this.store.appendNode({
@@ -447,7 +785,70 @@ export class AgentKernel {
 
         setState('AWAITING_TOOL', steps);
 
+        let finishCalled = false;
+        let loopTriggeredReason: string | null = null;
+        let sawNewInfoThisStep = false;
+
         for (const call of afterModelPayload.toolCalls) {
+          if (runAbortCtrl.signal.aborted && request.signal?.aborted) {
+            terminatedReason = 'cancelled';
+            break;
+          }
+
+          if (call.name === 'finish' || call.name === 'final_answer') {
+            let parsedFinish: Record<string, unknown> = {};
+            try {
+              parsedFinish = repairToolCallJson(call.arguments).parsed;
+            } catch {
+              parsedFinish = {};
+            }
+            const summaryText =
+              typeof parsedFinish.summary === 'string'
+                ? parsedFinish.summary
+                : typeof parsedFinish.answer === 'string'
+                  ? parsedFinish.answer
+                  : lastAssistantText || 'Completed.';
+            this.eventBus.emitEvent({
+              type: 'tool_call',
+              sessionId,
+              runId,
+              timestamp: Date.now(),
+              callId: call.id,
+              name: call.name,
+              args: parsedFinish,
+            });
+            const finishCallNode = this.store.appendNode({
+              sessionId,
+              parentId: headNodeId,
+              type: 'tool_call',
+              payload: { callId: call.id, name: call.name, arguments: parsedFinish },
+              actorUid: actor.uid,
+              branchLabel,
+            });
+            headNodeId = finishCallNode.id;
+            const finishResNode = this.store.appendNode({
+              sessionId,
+              parentId: headNodeId,
+              type: 'tool_result',
+              payload: { callId: call.id, name: call.name, result: { finished: true } },
+              actorUid: actor.uid,
+              branchLabel,
+            });
+            headNodeId = finishResNode.id;
+            this.eventBus.emitEvent({
+              type: 'tool_result',
+              sessionId,
+              runId,
+              timestamp: Date.now(),
+              callId: call.id,
+              name: call.name,
+              result: { finished: true },
+            });
+            finalText = summaryText;
+            finishCalled = true;
+            break;
+          }
+
           const tool = this.registry.get(call.name);
           let parsedArgs: Record<string, unknown> = {};
           let validationError: string | null = null;
@@ -457,6 +858,27 @@ export class AgentKernel {
             parsedArgs = this.registry.validateArgs(call.name, repaired.parsed);
           } catch (err) {
             validationError = err instanceof Error ? err.message : String(err);
+          }
+
+          const sig = `${call.name}:${stableStringify(parsedArgs)}`;
+          if (sig === lastToolSig) {
+            consecutiveIdentical += 1;
+          } else {
+            lastToolSig = sig;
+            consecutiveIdentical = 1;
+          }
+          if (consecutiveIdentical >= loopIdenticalThreshold) {
+            loopTriggeredReason = `Identical tool call repeated ${consecutiveIdentical} times (${call.name})`;
+            this.eventBus.emitEvent({
+              type: 'loop_detected',
+              sessionId,
+              runId,
+              timestamp: Date.now(),
+              reason: loopTriggeredReason,
+              step: steps,
+              toolName: call.name,
+            });
+            break;
           }
 
           this.eventBus.emitEvent({
@@ -513,8 +935,17 @@ export class AgentKernel {
             } else {
               let approved = true;
               if (beforeToolPayload.requiresApproval) {
+                if (tool.name === 'write_file' && typeof beforeToolPayload.args.path === 'string') {
+                  beforeToolPayload.previewDiff = computeWriteDiffPreview(
+                    sessionWorkspace,
+                    beforeToolPayload.args.path,
+                    String(beforeToolPayload.args.content ?? ''),
+                    this.redactor
+                  );
+                }
+
                 setState('AWAITING_APPROVAL', steps);
-                const approvalPromise = this.waitForApproval(sessionId, call.id, request.signal);
+                const approvalPromise = this.waitForApproval(sessionId, call.id, runAbortCtrl.signal);
                 this.eventBus.emitEvent({
                   type: 'approval_required',
                   sessionId,
@@ -524,6 +955,7 @@ export class AgentKernel {
                   toolName: tool.name,
                   args: beforeToolPayload.args,
                   reason: beforeToolPayload.approvalReason ?? `Approval required for high-risk tool '${tool.name}'`,
+                  ...(beforeToolPayload.previewDiff ? { previewDiff: beforeToolPayload.previewDiff } : {}),
                 });
 
                 const decision = await approvalPromise;
@@ -543,24 +975,51 @@ export class AgentKernel {
               if (!approved) {
                 toolResultPayload = { error: `Execution of '${tool.name}' was denied by user approval.` };
               } else {
+                const toolAbort = new AbortController();
+                const onRunAbortForTool = () => toolAbort.abort();
+                runAbortCtrl.signal.addEventListener('abort', onRunAbortForTool, { once: true });
                 try {
-                  const rawResult = await tool.execute(beforeToolPayload.args, {
-                    sessionId,
-                    runId,
-                    actor,
-                    workspaceRoot: sessionWorkspace,
-                    signal: request.signal ?? new AbortController().signal,
-                  });
-                  const redactedResult = this.redactor.redact(rawResult);
+                  const rawResult = await runWithTimeout(
+                    tool.execute(beforeToolPayload.args, {
+                      sessionId,
+                      runId,
+                      actor,
+                      workspaceRoot: sessionWorkspace,
+                      signal: toolAbort.signal,
+                    }),
+                    toolTimeoutMs,
+                    `Tool '${tool.name}'`
+                  );
+                  let normalizedResult = rawResult;
+                  if (
+                    tool.name === 'list_dir' &&
+                    normalizedResult &&
+                    typeof normalizedResult === 'object' &&
+                    Array.isArray((normalizedResult as { entries?: unknown[] }).entries)
+                  ) {
+                    const obj = normalizedResult as { entries: unknown[]; truncated?: boolean };
+                    if (obj.entries.length > maxDirEntries) {
+                      normalizedResult = {
+                        ...obj,
+                        entries: obj.entries.slice(0, maxDirEntries),
+                        truncated: true,
+                      };
+                    }
+                  }
+                  const redactedResult = this.redactor.redact(normalizedResult);
                   toolResultPayload = { result: redactedResult };
                 } catch (err) {
                   toolResultPayload = {
                     error: this.redactor.redactString(err instanceof Error ? err.message : String(err)),
                   };
+                } finally {
+                  runAbortCtrl.signal.removeEventListener('abort', onRunAbortForTool);
                 }
               }
             }
           }
+
+          markProgress();
 
           const afterToolPayload = {
             sessionId,
@@ -609,17 +1068,24 @@ export class AgentKernel {
               : { result: afterToolPayload.result }),
           });
 
-          const serializedContent =
+          const rawSerialized =
             afterToolPayload.error !== undefined
               ? JSON.stringify({ error: afterToolPayload.error })
               : typeof afterToolPayload.result === 'string'
                 ? afterToolPayload.result
                 : JSON.stringify(afterToolPayload.result ?? null);
 
-          this.taintTracker.record(sessionId, serializedContent);
+          const digest = `${call.name}:${rawSerialized.slice(0, 500)}`;
+          if (!seenToolDigests.has(digest)) {
+            seenToolDigests.add(digest);
+            sawNewInfoThisStep = true;
+          }
+
+          const truncatedSerialized = truncateToolOutput(rawSerialized, maxToolOutputChars);
+          this.taintTracker.record(sessionId, truncatedSerialized);
           const { wrapped: untrustedWrapped, flags: injectionFlags } = wrapUntrustedToolOutput(
             call.name,
-            serializedContent
+            truncatedSerialized
           );
           if (injectionFlags.length > 0) {
             this.store.appendAuditLog({
@@ -639,9 +1105,40 @@ export class AgentKernel {
           });
         }
 
+        if (terminatedReason || finishCalled) {
+          break;
+        }
+
+        if (loopTriggeredReason) {
+          finalText = await runForcedSummaryCall(loopTriggeredReason);
+          terminatedReason = 'loop_detected';
+          break;
+        }
+
+        if (sawNewInfoThisStep) {
+          noNewInfoSteps = 0;
+        } else {
+          noNewInfoSteps += 1;
+          if (noNewInfoSteps >= loopNoNewInfoSteps) {
+            const staleReason = `No new tool information across ${noNewInfoSteps} consecutive steps`;
+            this.eventBus.emitEvent({
+              type: 'loop_detected',
+              sessionId,
+              runId,
+              timestamp: Date.now(),
+              reason: staleReason,
+              step: steps,
+            });
+            finalText = await runForcedSummaryCall(staleReason);
+            terminatedReason = 'loop_detected';
+            break;
+          }
+        }
+
         steps += 1;
         const idleEvictions = this.skills.evictIdle(steps);
         if (idleEvictions.length > 0) {
+          activeMessages[0] = { role: 'system', content: buildSystemPrompt() };
           this.eventBus.emitEvent({
             type: 'skill_evicted',
             sessionId,
@@ -654,8 +1151,55 @@ export class AgentKernel {
         }
       }
 
-      if (!finalText && steps >= this.config.maxSteps) {
-        finalText = `Stopped after reaching maxSteps (${this.config.maxSteps}).`;
+      if (terminatedReason === 'cancelled' || request.signal?.aborted) {
+        const cancelMsg = lastAssistantText
+          ? `${lastAssistantText}\n\n[Run cancelled by user]`
+          : 'Run cancelled by user.';
+        const cancelNode = this.store.appendNode({
+          sessionId,
+          parentId: headNodeId,
+          type: 'system',
+          payload: { cancelled: true, message: cancelMsg, step: steps },
+          actorUid: actor.uid,
+          branchLabel,
+        });
+        headNodeId = cancelNode.id;
+
+        this.skills.evictAll('subtask_complete');
+        setState('CANCELLED', steps);
+        await this.eventBus.runHook('onSessionEnd', {
+          sessionId,
+          runId,
+          actor,
+          finalText: cancelMsg,
+          steps,
+          totalTokens,
+          state: 'CANCELLED',
+        });
+        this.eventBus.emitEvent({
+          type: 'cancelled',
+          sessionId,
+          runId,
+          timestamp: Date.now(),
+          reason: 'Cancelled by user',
+          step: steps,
+          headNodeId,
+          ...(lastAssistantText ? { partialText: lastAssistantText } : {}),
+        });
+        return {
+          runId,
+          sessionId,
+          state: 'CANCELLED',
+          headNodeId,
+          finalText: cancelMsg,
+          steps,
+          totalTokens,
+          branchLabel,
+        };
+      }
+
+      if (!finalText && steps >= cfg.maxSteps) {
+        finalText = await runForcedSummaryCall(`Reached maxSteps (${cfg.maxSteps}).`);
       }
 
       const evictedEnd = this.skills.evictAll('subtask_complete');
@@ -695,6 +1239,43 @@ export class AgentKernel {
 
       return { runId, sessionId, state: 'DONE', headNodeId, finalText, steps, totalTokens, branchLabel };
     } catch (err) {
+      if (request.signal?.aborted) {
+        const cancelMsg = lastAssistantText
+          ? `${lastAssistantText}\n\n[Run cancelled by user]`
+          : 'Run cancelled by user.';
+        this.skills.evictAll('subtask_complete');
+        setState('CANCELLED', steps);
+        await this.eventBus.runHook('onSessionEnd', {
+          sessionId,
+          runId,
+          actor,
+          finalText: cancelMsg,
+          steps,
+          totalTokens,
+          state: 'CANCELLED',
+        });
+        this.eventBus.emitEvent({
+          type: 'cancelled',
+          sessionId,
+          runId,
+          timestamp: Date.now(),
+          reason: 'Cancelled by user',
+          step: steps,
+          headNodeId,
+          ...(lastAssistantText ? { partialText: lastAssistantText } : {}),
+        });
+        return {
+          runId,
+          sessionId,
+          state: 'CANCELLED',
+          headNodeId,
+          finalText: cancelMsg,
+          steps,
+          totalTokens,
+          branchLabel,
+        };
+      }
+
       const error = err instanceof Error ? err : new Error(String(err));
       setState('ERROR', steps);
       await this.eventBus.runHook('onError', { sessionId, runId, actor, error });
@@ -706,6 +1287,8 @@ export class AgentKernel {
         message: this.redactor.redactString(error.message),
       });
       throw error;
+    } finally {
+      cleanupTimers();
     }
   }
 

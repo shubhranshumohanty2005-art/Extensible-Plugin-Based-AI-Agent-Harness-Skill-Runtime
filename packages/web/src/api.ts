@@ -287,6 +287,23 @@ export async function startMessageRun(
   );
 }
 
+export async function cancelMessageRun(
+  baseUrl: string,
+  token: string | undefined,
+  sessionId: string,
+  runId: string
+): Promise<{ cancelled: boolean; sessionId: string; runId: string }> {
+  return apiRequest<{ cancelled: boolean; sessionId: string; runId: string }>(
+    baseUrl,
+    `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/cancel`,
+    {
+      method: 'POST',
+      token,
+      body: {},
+    }
+  );
+}
+
 export async function forkSessionNode(
   baseUrl: string,
   token: string | undefined,

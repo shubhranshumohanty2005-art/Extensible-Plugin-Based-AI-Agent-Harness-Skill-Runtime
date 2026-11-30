@@ -413,6 +413,9 @@ export class PolicyInterceptor {
           readPaths.push(pathArg);
         }
       }
+      if (typeof args.directory === 'string' && args.directory.trim()) {
+        listPaths.push(args.directory.trim());
+      }
       if (typeof args.command === 'string') {
         shellCommands.push(args.command);
       }

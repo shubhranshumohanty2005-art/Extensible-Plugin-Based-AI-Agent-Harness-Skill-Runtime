@@ -47,6 +47,14 @@ export function ApprovalModal({ approval, onDecision }: ApprovalModalProps) {
             <strong>Arguments:</strong>
             <pre className="json-view">{JSON.stringify(approval.args, null, 2)}</pre>
           </div>
+          {approval.previewDiff && (
+            <div>
+              <strong>Diff Preview:</strong>
+              <pre className="diff-preview" data-testid="approval-diff-preview">
+                {approval.previewDiff}
+              </pre>
+            </div>
+          )}
         </div>
 
         <div className="modal-actions">

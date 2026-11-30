@@ -14,11 +14,13 @@ import {
   Plus,
   Send,
   Shield,
+  Square,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
+  cancelMessageRun,
   createApiKey,
   createSession,
   deleteSession,
@@ -608,6 +610,12 @@ export function App() {
     dispatch({ type: 'CLEAR_APPROVAL' });
   };
 
+  const handleCancelRun = async () => {
+    if (!activeSessionId || !runState.activeRunId) return;
+    const token = await getToken();
+    await cancelMessageRun(baseUrl, token, activeSessionId, runState.activeRunId);
+  };
+
   const handleForkSubmit = async (nodeId: string, overrides: ForkOverridesDto) => {
     if (!activeSessionId) return;
     const token = await getToken();
@@ -1182,13 +1190,32 @@ export function App() {
                   <Send size={14} />
                   {runState.running ? runState.agentState : 'Run'}
                 </button>
+                {runState.running && runState.activeRunId && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void handleCancelRun()}
+                    title="Stop active run"
+                    data-testid="stop-run-btn"
+                  >
+                    <Square size={14} />
+                    Stop
+                  </button>
+                )}
               </div>
 
               <div className="event-console">
                 <div className="console-status-bar">
-                  <span>
+                  <span className={runState.agentState === 'STALLED' ? 'state-stalled' : ''}>
                     <Activity size={12} /> State: <strong>{runState.agentState}</strong>
                   </span>
+                  {runState.budgetLimit !== null && (
+                    <span className="budget-pill" data-testid="run-budget-indicator">
+                      Run budget: {runState.budgetUsed} / {runState.budgetLimit} tok
+                    </span>
+                  )}
+                  {runState.budgetWarning && <span className="warn-text">{runState.budgetWarning}</span>}
+                  {runState.loopWarning && <span className="warn-text">{runState.loopWarning}</span>}
                   {runState.error && <span className="err-text">{runState.error}</span>}
                 </div>
                 <div className="event-feed" data-testid="sse-event-feed">

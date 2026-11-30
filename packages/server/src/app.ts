@@ -38,6 +38,7 @@ import {
   NameParamSchema,
   PostMessageSchema,
   ReplaySessionSchema,
+  RunParamSchema,
   RuntimeSettingsPatchSchema,
   TreeQuerySchema,
   UidParamSchema,
@@ -315,6 +316,24 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     eventBus,
   });
 
+  const toKernelConfig = (c: ServerRuntimeConfig) => ({
+    maxSteps: c.limits.maxSteps,
+    runTokenBudget: c.limits.runTokenBudget,
+    dailyTokenBudget: c.limits.dailyTokenBudget,
+    workspaceRoot,
+    systemPrompt: c.agent.systemPrompt,
+    toolTimeoutMs: c.limits.toolTimeoutMs,
+    stepTimeoutMs: c.limits.stepTimeoutMs,
+    runTimeoutMs: c.limits.runTimeoutMs,
+    stallTimeoutMs: c.limits.stallTimeoutMs,
+    maxToolOutputChars: c.limits.maxToolOutputChars,
+    maxDirEntries: c.limits.maxDirEntries,
+    historyCompactAfterMessages: c.limits.historyCompactAfterMessages,
+    budgetWarnRatio: c.limits.budgetWarnRatio,
+    loopIdenticalThreshold: c.limits.loopIdenticalThreshold,
+    loopNoNewInfoSteps: c.limits.loopNoNewInfoSteps,
+  });
+
   const kernel = new AgentKernel({
     store,
     router,
@@ -323,17 +342,12 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     policy,
     skills: skillManager,
     redactor,
-    config: {
-      maxSteps: config.limits.maxSteps,
-      runTokenBudget: config.limits.runTokenBudget,
-      dailyTokenBudget: config.limits.dailyTokenBudget,
-      workspaceRoot,
-    },
+    config: toKernelConfig(config),
   });
 
   // Buffer recent runtime events per session so SSE clients connecting right after POST /messages never miss early events
   const sessionEventBuffers = new Map<string, RuntimeEvent[]>();
-  const activeRunControllers = new Map<string, AbortController>();
+  const activeRunControllers = new Map<string, Map<string, AbortController>>();
 
   const maxBuffered = config.limits.eventBufferSize ?? MAX_BUFFERED_EVENTS_PER_SESSION;
   const unsubscribeBuffer = eventBus.onEvent((ev) => {
@@ -746,9 +760,11 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
       const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
       if (!session) return reply.code(404).send({ error: 'Session not found' });
 
-      const activeCtrl = activeRunControllers.get(session.id);
-      if (activeCtrl) {
-        activeCtrl.abort();
+      const sessionRuns = activeRunControllers.get(session.id);
+      if (sessionRuns) {
+        for (const ctrl of sessionRuns.values()) {
+          ctrl.abort();
+        }
         activeRunControllers.delete(session.id);
       }
 
@@ -788,7 +804,20 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
 
       const runId = randomUUID();
       const abortCtrl = new AbortController();
-      activeRunControllers.set(session.id, abortCtrl);
+      let sessionRuns = activeRunControllers.get(session.id);
+      if (!sessionRuns) {
+        sessionRuns = new Map<string, AbortController>();
+        activeRunControllers.set(session.id, sessionRuns);
+      }
+      sessionRuns.set(runId, abortCtrl);
+
+      const cleanupRunController = () => {
+        const runs = activeRunControllers.get(session.id);
+        if (runs) {
+          runs.delete(runId);
+          if (runs.size === 0) activeRunControllers.delete(session.id);
+        }
+      };
 
       const actor = {
         uid: request.actor!.uid,
@@ -827,7 +856,11 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
       if (body.data.waitForCompletion) {
         try {
           const result = await executeRun();
-          return reply.code(200).send({ runId, status: 'done', result });
+          return reply.code(200).send({
+            runId,
+            status: result.state === 'CANCELLED' ? 'cancelled' : 'done',
+            result,
+          });
         } catch (err) {
           return reply.code(500).send({
             runId,
@@ -835,7 +868,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
             error: redactor.redactString(err instanceof Error ? err.message : String(err)),
           });
         } finally {
-          activeRunControllers.delete(session.id);
+          cleanupRunController();
         }
       }
 
@@ -844,11 +877,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
           .catch(() => {
             // Errors are emitted on the EventBus ('error' event) for SSE subscribers
           })
-          .finally(() => {
-            if (activeRunControllers.get(session.id) === abortCtrl) {
-              activeRunControllers.delete(session.id);
-            }
-          });
+          .finally(cleanupRunController);
       });
 
       return reply.code(202).send({
@@ -856,6 +885,35 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         sessionId: session.id,
         status: 'running',
       });
+    }
+  );
+
+  fastify.post(
+    '/sessions/:id/runs/:runId/cancel',
+    { preHandler: [authenticate(), requireRole('admin', 'user'), requireScope('sessions:write')] },
+    async (request, reply) => {
+      const params = RunParamSchema.safeParse(request.params);
+      if (!params.success) return validationError(reply, params.error);
+
+      const session = store.getSessionForActor(params.data.id, request.actor!.uid, request.actor!.role);
+      if (!session) return reply.code(404).send({ error: 'Session not found' });
+
+      const runs = activeRunControllers.get(session.id);
+      const ctrl = runs?.get(params.data.runId);
+      if (!ctrl) {
+        return reply.code(404).send({ error: 'Active run not found' });
+      }
+
+      ctrl.abort();
+      store.appendAuditLog({
+        uid: request.actor!.uid,
+        action: 'run.cancel',
+        resource: `session:${session.id}:run:${params.data.runId}`,
+        ip: request.ip,
+        result: 'allowed',
+      });
+
+      return { cancelled: true, sessionId: session.id, runId: params.data.runId };
     }
   );
 
@@ -903,7 +961,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         if (closed || raw.writableEnded) return;
         if (targetRunId && ev.runId !== targetRunId) return;
         raw.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
-        if (targetRunId && (ev.type === 'done' || ev.type === 'error')) {
+        if (targetRunId && (ev.type === 'done' || ev.type === 'error' || ev.type === 'cancelled')) {
           cleanup();
         }
       };
@@ -1301,11 +1359,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
           }
         }
       }
-      kernel.updateConfig({
-        maxSteps: config.limits.maxSteps,
-        runTokenBudget: config.limits.runTokenBudget,
-        dailyTokenBudget: config.limits.dailyTokenBudget,
-      });
+      kernel.updateConfig(toKernelConfig(config));
 
       store.appendAuditLog({
         uid: request.actor!.uid,
@@ -1360,8 +1414,10 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
   });
 
   const close = async () => {
-    for (const ctrl of activeRunControllers.values()) {
-      ctrl.abort();
+    for (const runMap of activeRunControllers.values()) {
+      for (const ctrl of runMap.values()) {
+        ctrl.abort();
+      }
     }
     activeRunControllers.clear();
     unsubscribeBuffer();

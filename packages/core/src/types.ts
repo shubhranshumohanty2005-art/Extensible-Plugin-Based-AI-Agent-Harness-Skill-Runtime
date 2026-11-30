@@ -7,6 +7,8 @@ export type AgentState =
   | 'THINKING'
   | 'AWAITING_TOOL'
   | 'AWAITING_APPROVAL'
+  | 'STALLED'
+  | 'CANCELLED'
   | 'DONE'
   | 'ERROR';
 
@@ -160,6 +162,7 @@ export interface HookPayloads {
     workspaceRoot?: string;
     requiresApproval: boolean;
     approvalReason?: string;
+    previewDiff?: string;
     taintedByUntrustedOutput?: boolean;
     taintReason?: string;
     taintApproved?: boolean;
@@ -238,6 +241,7 @@ export type RuntimeEvent =
       toolName: string;
       args: Record<string, unknown>;
       reason: string;
+      previewDiff?: string;
     }
   | {
       type: 'approval_resolved';
@@ -247,6 +251,35 @@ export type RuntimeEvent =
       callId: string;
       approved: boolean;
       approvedBy: string;
+    }
+  | {
+      type: 'loop_detected';
+      sessionId: string;
+      runId: string;
+      timestamp: number;
+      reason: string;
+      step: number;
+      toolName?: string;
+    }
+  | {
+      type: 'budget_update';
+      sessionId: string;
+      runId: string;
+      timestamp: number;
+      totalTokens: number;
+      runTokenBudget: number;
+      ratio: number;
+      warning?: string;
+    }
+  | {
+      type: 'cancelled';
+      sessionId: string;
+      runId: string;
+      timestamp: number;
+      reason: string;
+      step: number;
+      headNodeId: string | null;
+      partialText?: string;
     }
   | {
       type: 'skill_loaded';

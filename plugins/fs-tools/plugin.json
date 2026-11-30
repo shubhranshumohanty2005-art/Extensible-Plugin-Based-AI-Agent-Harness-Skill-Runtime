@@ -2,7 +2,7 @@
   "plugin": "fs-tools",
   "version": "0.1.0",
   "description": "Sandboxed workspace filesystem tools with approval gating on writes",
-  "tools": ["read_file", "list_dir", "write_file"],
+  "tools": ["read_file", "list_dir", "search_files", "write_file"],
   "hooks": [],
   "permissions": {
     "filesystem": ["read:${workspace}/**", "write:${workspace}/**"],

@@ -7,6 +7,7 @@ export interface PendingApprovalState {
   args: Record<string, unknown>;
   reason: string;
   isTaintWarning: boolean;
+  previewDiff?: string;
 }
 
 export interface ModelRouteAnnotation {
@@ -18,6 +19,7 @@ export interface ModelRouteAnnotation {
 
 export interface StudioRunState {
   running: boolean;
+  activeRunId: string | null;
   agentState: string;
   liveNodes: DagNodeDto[];
   lastLiveNodeId: string | null;
@@ -27,6 +29,10 @@ export interface StudioRunState {
   tokensSaved: number;
   lastModelRoute: ModelRouteAnnotation | null;
   pendingApproval: PendingApprovalState | null;
+  budgetUsed: number;
+  budgetLimit: number | null;
+  budgetWarning: string | null;
+  loopWarning: string | null;
   events: RuntimeEventDto[];
   error: string | null;
 }
@@ -47,6 +53,7 @@ export type SseReducerAction =
 
 export const INITIAL_RUN_STATE: StudioRunState = {
   running: false,
+  activeRunId: null,
   agentState: 'IDLE',
   liveNodes: [],
   lastLiveNodeId: null,
@@ -56,6 +63,10 @@ export const INITIAL_RUN_STATE: StudioRunState = {
   tokensSaved: 0,
   lastModelRoute: null,
   pendingApproval: null,
+  budgetUsed: 0,
+  budgetLimit: null,
+  budgetWarning: null,
+  loopWarning: null,
   events: [],
   error: null,
 };
@@ -68,6 +79,7 @@ export function sseReducer(state: StudioRunState, action: SseReducerAction): Stu
     return {
       ...state,
       running: false,
+      activeRunId: null,
       liveNodes: [],
       lastLiveNodeId: null,
       activeModelNodeId: null,
@@ -96,6 +108,7 @@ export function sseReducer(state: StudioRunState, action: SseReducerAction): Stu
     return {
       ...INITIAL_RUN_STATE,
       running: true,
+      activeRunId: action.runId,
       agentState: 'THINKING',
       liveNodes: [userNode],
       lastLiveNodeId: userNode.id,
@@ -252,6 +265,7 @@ export function sseReducer(state: StudioRunState, action: SseReducerAction): Stu
           args: (ev.args as Record<string, unknown>) ?? {},
           reason,
           isTaintWarning,
+          ...(typeof ev.previewDiff === 'string' ? { previewDiff: ev.previewDiff } : {}),
         },
         events,
       };
@@ -259,6 +273,32 @@ export function sseReducer(state: StudioRunState, action: SseReducerAction): Stu
 
     case 'approval_resolved':
       return { ...state, pendingApproval: null, events };
+
+    case 'budget_update':
+      return {
+        ...state,
+        budgetUsed: typeof ev.totalTokens === 'number' ? ev.totalTokens : state.budgetUsed,
+        budgetLimit: typeof ev.runTokenBudget === 'number' ? ev.runTokenBudget : state.budgetLimit,
+        budgetWarning: typeof ev.warning === 'string' ? ev.warning : state.budgetWarning,
+        events,
+      };
+
+    case 'loop_detected':
+      return {
+        ...state,
+        loopWarning: typeof ev.reason === 'string' ? ev.reason : 'Loop detected; summarizing progress.',
+        events,
+      };
+
+    case 'cancelled':
+      return {
+        ...state,
+        running: false,
+        activeRunId: null,
+        agentState: 'CANCELLED',
+        pendingApproval: null,
+        events,
+      };
 
     case 'error':
       return {
