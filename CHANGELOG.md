@@ -2,6 +2,22 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.7] - 2026-11-30
+
+### GHCR Release Automation, Dry-Run Validation & Node 24 Action Updates
+
+### Fixed
+- **Release Workflow GHCR Lowercase Image Tag (`.github/workflows/release.yml`)**:
+  - Computed lowercase `IMAGE_REPO` via `tr '[:upper:]' '[:lower:]'` once per run in `$GITHUB_ENV` and applied `${{ env.IMAGE_REPO }}` across `docker/build-push-action` tags, OCI image labels, and `gh release` operations so mixed-case repository names build and push to GHCR cleanly.
+  - Added least-privilege job permissions (`contents: write`, `packages: write`) and idempotent `gh release view` guard before `gh release create` so existing manual releases are never duplicated.
+
+### Added
+- **Release Workflow Dry-Run Dispatch (`.github/workflows/release.yml`)**:
+  - Added `workflow_dispatch` with a `dry_run` boolean input (default `true`) that builds and verifies the locally loaded Docker tag without logging into GHCR, pushing, or creating a GitHub Release.
+  - Updated pinned GitHub Actions across `.github/workflows/ci.yml` and `.github/workflows/release.yml` to Node 24 compatible major releases (`actions/checkout@v7.0.1`, `actions/setup-node@v7.1.0`, `actions/setup-java@v6.3.0`, `pnpm/action-setup@v6.1.1`, `docker/setup-buildx-action@v4.4.1`, `docker/login-action@v4.8.0`, `docker/build-push-action@v7.4.0`), validated cleanly with `actionlint`.
+
+---
+
 ## [1.1.6] - 2026-11-30
 
 ### CI Emulator Auth Fix & Production Deployment Guide
