@@ -1,9 +1,17 @@
 {
   "name": "agent-harness-monorepo",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "author": "Shubhranshu Mohanty",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime/issues"
+  },
+  "homepage": "https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime#readme",
   "type": "module",
   "scripts": {
     "build": "pnpm -r build",

@@ -2,6 +2,16 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.5] - 2026-11-30
+
+### GitHub Repository URLs & Package Manifest Metadata
+
+### Changed
+- **Repository Links (`README.md`, `.github/ISSUE_TEMPLATE/config.yml`)**: Replaced `OWNER/REPO` placeholders with `shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime` for CI status badges, clone URL, and private security advisory link.
+- **Package Manifests (`package.json`, `packages/*/package.json`)**: Added `repository`, `bugs`, and `homepage` metadata across the root and all 7 workspace packages (`1.1.5`).
+
+---
+
 ## [1.1.4] - 2026-11-30
 
 ### Licensing Attribution, Linux DinD Sandbox Fix & Publish Checklist
