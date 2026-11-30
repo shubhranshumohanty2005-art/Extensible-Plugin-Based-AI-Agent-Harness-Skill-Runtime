@@ -322,6 +322,8 @@ The web studio (`packages/web`) renders an interactive 4-pane IDE served directl
 
 ## Deployment Notes
 
+See [`docs/DEPLOY.md`](./docs/DEPLOY.md) for the complete production environment checklist, Firebase authorized-domain & service-account setup, `docker run` / `docker compose` recipes, reverse-proxy SSE configuration, and post-deploy smoke checklist.
+
 ### Web Studio Bundle (`packages/web/dist`)
 - **Firebase Hosting / Cloudflare Pages**: Build via `pnpm --filter @agent-harness/web build` and deploy `packages/web/dist`. Set `CORS_ORIGINS` on the API server to your hosting origin.
 - **Bundled with Fastify**: Fastify automatically serves `packages/web/dist` on `/` and `/assets/*` with dynamic same-origin CORS support.
