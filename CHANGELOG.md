@@ -2,6 +2,27 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.1] - 2026-11-30
+
+### Security Patching, Docker Test Determinism & Regression Safety
+
+### Security
+- Eliminated all 4 production dependency vulnerabilities reported by `pnpm audit --prod` (2 high, 1 moderate, 1 low -> **0 known vulnerabilities**):
+  - Upgraded `zod` across `@agent-harness/{auth,core,sandbox,server,skills,store}` from `^3.24.2` to `^4.6.7` and updated `ImportSessionSchema` (`z.record(z.string(), z.unknown())`) in `packages/server/src/config.ts` for Zod v4 compatibility.
+  - Upgraded `firebase` in `@agent-harness/web` from `^11.4.0` to `^13.4.0`.
+  - Added `pnpm-workspace.yaml` overrides pinning `@grpc/grpc-js` (`^1.14.7`) and `uuid` (`^11.1.1`).
+
+### Fixed
+- **Deterministic Live Docker Container Tests (`packages/sandbox`, `packages/server`, `run.bat`)**:
+  - Updated `DockerExecutor.isAvailable(timeoutMs = 4000, retries = 2)` with proper `clearTimeout` cleanup and transient retry backoff so parallel workspace test execution does not falsely mark Docker unavailable under Windows worker contention.
+  - Added `REQUIRE_DOCKER=1` enforcement to `docker.test.ts` and `app.test.ts` (and automatic `REQUIRE_DOCKER=1` propagation in `run.bat check` when Docker Engine is detected) so Docker container suites fail loudly instead of silently skipping when Docker is required.
+
+### Added
+- **v1.1.0 Reliability Regression Tests (`packages/core/src/agent-kernel.test.ts`)**:
+  - Added unit/integration coverage for Groq HTTP `429` body `"try again in X.XXXs"` `retry-after` parsing, `12,000 ms` capped single-provider `429` cooldown wait, immediate multi-provider failover on `429`, empty toolless response nudge retry, and catch-path `finalizeCancelledRun` `{ cancelled: true }` DAG persistence.
+
+---
+
 ## [1.1.0] - 2026-11-30
 
 ### Configuration Architecture, Workspace Isolation & Live Reliability Hardening
