@@ -32,23 +32,23 @@
 [
   {
     "type": "session_start",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023470483,
     "actorUid": "live-verifier-user"
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023471215,
     "state": "THINKING",
     "step": 0
   },
   {
     "type": "model_routed",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023471215,
     "provider": "groq",
     "model": "openai/gpt-oss-20b",
@@ -56,8 +56,8 @@
   },
   {
     "type": "budget_update",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473411,
     "totalTokens": 886,
     "runTokenBudget": 50000,
@@ -65,18 +65,18 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473411,
     "state": "AWAITING_TOOL",
     "step": 0
   },
   {
     "type": "tool_call",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473411,
-    "callId": "fc_093a67da-1e8f-46ac-a4cb-70889788ba58",
+    "callId": "[REDACTED_ID_1]",
     "name": "list_dir",
     "args": {
       "maxEntries": 20,
@@ -85,10 +85,10 @@
   },
   {
     "type": "tool_result",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473413,
-    "callId": "fc_093a67da-1e8f-46ac-a4cb-70889788ba58",
+    "callId": "[REDACTED_ID_1]",
     "name": "list_dir",
     "result": {
       "path": ".",
@@ -112,16 +112,16 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473413,
     "state": "THINKING",
     "step": 1
   },
   {
     "type": "model_routed",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023473413,
     "provider": "groq",
     "model": "openai/gpt-oss-20b",
@@ -129,8 +129,8 @@
   },
   {
     "type": "budget_update",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474884,
     "totalTokens": 1854,
     "runTokenBudget": 50000,
@@ -138,18 +138,18 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474884,
     "state": "AWAITING_TOOL",
     "step": 1
   },
   {
     "type": "tool_call",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474884,
-    "callId": "fc_cd9e9733-3c6a-4687-a4db-caff6da0dd5d",
+    "callId": "[REDACTED_ID_2]",
     "name": "read_file",
     "args": {
       "endLine": 200,
@@ -159,10 +159,10 @@
   },
   {
     "type": "tool_result",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474886,
-    "callId": "fc_cd9e9733-3c6a-4687-a4db-caff6da0dd5d",
+    "callId": "[REDACTED_ID_2]",
     "name": "read_file",
     "result": {
       "path": "README.md",
@@ -175,16 +175,16 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474887,
     "state": "THINKING",
     "step": 2
   },
   {
     "type": "model_routed",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023474887,
     "provider": "groq",
     "model": "openai/gpt-oss-20b",
@@ -192,8 +192,8 @@
   },
   {
     "type": "budget_update",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477522,
     "totalTokens": 3119,
     "runTokenBudget": 50000,
@@ -201,18 +201,18 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477523,
     "state": "AWAITING_TOOL",
     "step": 2
   },
   {
     "type": "tool_call",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477523,
-    "callId": "fc_8a398ca0-f522-4693-a96f-0345e3070ca4",
+    "callId": "[REDACTED_ID_3]",
     "name": "write_file",
     "args": {
       "content": "# Project Summary\n\nThis repository contains a minimal **Vulnerable Sample App** written in TypeScript. It is intended as a default sample workspace for Agent Harness Studio security audits.\n\n## Key components\n- **`src/usersRepo.ts`** – Handles user database queries.\n- **`src/authController.ts`** – Provides login and password‑reset endpoints.\n\nThe code demonstrates typical vulnerabilities that may exist in a small service, making it useful for testing security tools and practices.\n",
@@ -221,18 +221,18 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477525,
     "state": "AWAITING_APPROVAL",
     "step": 2
   },
   {
     "type": "approval_required",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477525,
-    "callId": "fc_8a398ca0-f522-4693-a96f-0345e3070ca4",
+    "callId": "[REDACTED_ID_3]",
     "toolName": "write_file",
     "args": {
       "content": "# Project Summary\n\nThis repository contains a minimal **Vulnerable Sample App** written in TypeScript. It is intended as a default sample workspace for Agent Harness Studio security audits.\n\n## Key components\n- **`src/usersRepo.ts`** – Handles user database queries.\n- **`src/authController.ts`** – Provides login and password‑reset endpoints.\n\nThe code demonstrates typical vulnerabilities that may exist in a small service, making it useful for testing security tools and practices.\n",
@@ -243,27 +243,27 @@
   },
   {
     "type": "approval_resolved",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477527,
-    "callId": "fc_8a398ca0-f522-4693-a96f-0345e3070ca4",
+    "callId": "[REDACTED_ID_3]",
     "approved": true,
     "approvedBy": "live-verifier-user"
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477527,
     "state": "AWAITING_TOOL",
     "step": 2
   },
   {
     "type": "tool_result",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477535,
-    "callId": "fc_8a398ca0-f522-4693-a96f-0345e3070ca4",
+    "callId": "[REDACTED_ID_3]",
     "name": "write_file",
     "result": {
       "path": "notes/summary.md",
@@ -272,16 +272,16 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477535,
     "state": "THINKING",
     "step": 3
   },
   {
     "type": "model_routed",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023477535,
     "provider": "groq",
     "model": "openai/gpt-oss-20b",
@@ -289,8 +289,8 @@
   },
   {
     "type": "budget_update",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478707,
     "totalTokens": 4411,
     "runTokenBudget": 50000,
@@ -298,18 +298,18 @@
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
     "state": "AWAITING_TOOL",
     "step": 3
   },
   {
     "type": "tool_call",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
-    "callId": "fc_6be7d10a-05b6-4cb5-addc-7976b98c52eb",
+    "callId": "[REDACTED_ID_4]",
     "name": "finish",
     "args": {
       "summary": "Created notes/summary.md with a concise project summary."
@@ -317,10 +317,10 @@
   },
   {
     "type": "tool_result",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
-    "callId": "fc_6be7d10a-05b6-4cb5-addc-7976b98c52eb",
+    "callId": "[REDACTED_ID_4]",
     "name": "finish",
     "result": {
       "finished": true
@@ -328,25 +328,25 @@
   },
   {
     "type": "text_delta",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
     "text": "Created notes/summary.md with a concise project summary."
   },
   {
     "type": "state_change",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
     "state": "DONE",
     "step": 3
   },
   {
     "type": "done",
-    "sessionId": "de666115-3327-486a-831d-aed59410c699",
-    "runId": "2a9eedf0-6a8a-4e88-8542-44cc82b373e2",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023478708,
-    "headNodeId": "c7ae48ba-a304-41d7-928d-6b8f8577e9bd",
+    "headNodeId": "[REDACTED_UUID_3]",
     "finalText": "Created notes/summary.md with a concise project summary.",
     "steps": 3,
     "totalTokens": 4411

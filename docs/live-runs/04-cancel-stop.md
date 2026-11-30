@@ -12,15 +12,15 @@
 [
   {
     "type": "session_start",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491483,
     "actorUid": "live-verifier-user"
   },
   {
     "type": "skill_loaded",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491969,
     "skills": [
       "security-audit"
@@ -30,16 +30,16 @@
   },
   {
     "type": "state_change",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491969,
     "state": "THINKING",
     "step": 0
   },
   {
     "type": "model_routed",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491969,
     "provider": "nim",
     "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -47,20 +47,20 @@
   },
   {
     "type": "state_change",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491973,
     "state": "CANCELLED",
     "step": 0
   },
   {
     "type": "cancelled",
-    "sessionId": "cf02a951-bff4-4e92-bd0d-6b219c177d71",
-    "runId": "e6e2fbe6-5e72-40ab-a725-bc20517d475f",
+    "sessionId": "[REDACTED_UUID_1]",
+    "runId": "[REDACTED_UUID_2]",
     "timestamp": 1796023491973,
     "reason": "Cancelled by user",
     "step": 0,
-    "headNodeId": "c5f52518-fd41-49fb-b225-29ee8f823f1f"
+    "headNodeId": "[REDACTED_UUID_3]"
   }
 ]
 ```

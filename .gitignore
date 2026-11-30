@@ -20,3 +20,6 @@ coverage/
 playwright-report/
 test-results/
 workspaces/
+harness.config.local.json
+.firebase/
+*-debug.log*
