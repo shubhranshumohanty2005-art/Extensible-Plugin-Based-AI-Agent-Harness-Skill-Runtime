@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { EventBus } from './event-bus.js';
 import { ToolRegistry } from './tool-registry.js';
 import {
   MockProvider,
+  OpenAICompatibleProvider,
   ProviderHttpError,
   ProviderRateTracker,
   ToolCallAssembler,
@@ -602,5 +603,252 @@ describe('Core Kernel, Router & Streaming Tool Assembly', () => {
     off();
     expect(finishRes.state).toBe('DONE');
     expect(finishRes.finalText).toBe('Audit written cleanly.');
+  });
+
+  it('parses Groq retry-after duration from 429 response body and marks provider cooldown', async () => {
+    const tracker = new ProviderRateTracker();
+    const provider = new OpenAICompatibleProvider({
+      name: 'groq',
+      label: 'Groq',
+      baseUrl: 'https://api.groq.test/openai/v1',
+      apiKey: 'test-key',
+      defaultModel: 'llama-3.3-70b-versatile',
+      rateTracker: tracker,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              message: 'Rate limit reached for tokens per minute (TPM). Please try again in 4.965s.',
+            },
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
+
+    let caught: unknown;
+    try {
+      for await (const _chunk of provider.chat([{ role: 'user', content: 'hi' }], [])) {
+        // unreachable
+      }
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ProviderHttpError);
+    const httpErr = caught as ProviderHttpError;
+    expect(httpErr.status).toBe(429);
+    expect(httpErr.retryAfterMs).toBe(4965);
+    expect(tracker.isCoolingDown('groq')).toBe(true);
+  });
+
+  it('caps single-provider 429 cooldown wait at 12000ms and retries successfully', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const singleProvider: ModelProvider = {
+        name: 'groq',
+        label: 'Groq',
+        roles: ['primary'],
+        defaultModel: 'test-model',
+        models: ['test-model'],
+        isConfigured: () => true,
+        listModels: async () => ['test-model'],
+        async *chat(): AsyncIterable<ModelChunk> {
+          calls += 1;
+          if (calls === 1) {
+            throw new ProviderHttpError('groq', 429, 'TPM limit reached', 25_000);
+          }
+          yield { type: 'text_delta', text: 'Recovered after cooldown.' };
+          yield { type: 'usage', tokensIn: 10, tokensOut: 5 };
+          yield { type: 'finish', reason: 'stop' };
+        },
+      };
+
+      const bus = new EventBus();
+      const router = new ModelRouter({
+        providers: [singleProvider],
+        rules: { maxRetriesPerProvider: 1, baseBackoffMs: 100 },
+        eventBus: bus,
+      });
+
+      const pending = router.completeWithFallback([{ role: 'user', content: 'Hello' }], [], {
+        sessionId: 's-single',
+        runId: 'r-single',
+        prompt: 'Hello',
+        step: 1,
+        messageCount: 1,
+      });
+
+      await vi.advanceTimersByTimeAsync(11_900);
+      expect(calls).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(200);
+      const res = await pending;
+      expect(calls).toBe(2);
+      expect(res.provider).toBe('groq');
+      expect(res.text).toBe('Recovered after cooldown.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails over immediately to secondary provider on 429 without waiting for cooldown', async () => {
+    let groqCalls = 0;
+    let nimCalls = 0;
+
+    const groqPrimary: ModelProvider = {
+      name: 'groq',
+      label: 'Groq',
+      roles: ['fast'],
+      defaultModel: 'groq-model',
+      models: ['groq-model'],
+      isConfigured: () => true,
+      listModels: async () => ['groq-model'],
+      async *chat(): AsyncIterable<ModelChunk> {
+        groqCalls += 1;
+        throw new ProviderHttpError('groq', 429, 'TPM limit', 8_500);
+      },
+    };
+
+    const nimFallback: ModelProvider = {
+      name: 'nim',
+      label: 'NVIDIA NIM',
+      roles: ['reasoning'],
+      defaultModel: 'nim-model',
+      models: ['nim-model'],
+      isConfigured: () => true,
+      listModels: async () => ['nim-model'],
+      async *chat(): AsyncIterable<ModelChunk> {
+        nimCalls += 1;
+        yield { type: 'text_delta', text: 'Served by secondary provider.' };
+        yield { type: 'usage', tokensIn: 12, tokensOut: 6 };
+        yield { type: 'finish', reason: 'stop' };
+      },
+    };
+
+    const startedAt = Date.now();
+    const router = new ModelRouter({
+      providers: [groqPrimary, nimFallback],
+      rules: { maxRetriesPerProvider: 2, baseBackoffMs: 1000 },
+      eventBus: new EventBus(),
+    });
+
+    const res = await router.completeWithFallback([{ role: 'user', content: 'short prompt' }], [], {
+      sessionId: 's-failover',
+      runId: 'r-failover',
+      prompt: 'short prompt',
+      step: 1,
+      messageCount: 1,
+    });
+
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+    expect(groqCalls).toBe(1);
+    expect(nimCalls).toBe(1);
+    expect(res.provider).toBe('nim');
+    expect(res.fallbackFrom).toBe('groq');
+    expect(res.text).toBe('Served by secondary provider.');
+  });
+
+  it('nudges once on empty model response without tool calls and returns non-empty summary', async () => {
+    const bus = new EventBus();
+    const registry = new ToolRegistry();
+    const policy = new PolicyInterceptor(workspaceRoot);
+    const skills = new SkillManager();
+
+    let modelTurns = 0;
+    let sawNudgePrompt = false;
+
+    const emptyOnceMock = new MockProvider({
+      handler: (messages) => {
+        modelTurns += 1;
+        if (modelTurns === 1) {
+          return [{ type: 'finish', reason: 'stop' }];
+        }
+        if (
+          messages.some(
+            (m) => m.role === 'system' && m.content.includes('Your previous turn returned no text or tool calls')
+          )
+        ) {
+          sawNudgePrompt = true;
+        }
+        return [
+          { type: 'text_delta', text: 'Verified findings after nudge.' },
+          { type: 'finish', reason: 'stop' },
+        ];
+      },
+    });
+
+    const kernel = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [emptyOnceMock], eventBus: bus }),
+      registry,
+      eventBus: bus,
+      policy,
+      skills,
+      config: { maxSteps: 4, runTokenBudget: 10_000, dailyTokenBudget: 50_000, workspaceRoot },
+    });
+
+    const s = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    const res = await kernel.run({
+      sessionId: s.id,
+      prompt: 'Summarize findings',
+      actor: { uid: 'u1', email: 'u1@example.com', role: 'user', via: 'firebase' },
+    });
+
+    expect(modelTurns).toBe(2);
+    expect(sawNudgePrompt).toBe(true);
+    expect(res.state).toBe('DONE');
+    expect(res.finalText).toBe('Verified findings after nudge.');
+  });
+
+  it('persists { cancelled: true } DAG node via catch-path finalizeCancelledRun when completion throws on abort', async () => {
+    const bus = new EventBus();
+    const events: RuntimeEvent[] = [];
+    bus.onEvent((e) => events.push(e));
+    const registry = new ToolRegistry();
+    const policy = new PolicyInterceptor(workspaceRoot);
+    const skills = new SkillManager();
+    const abortCtrl = new AbortController();
+
+    const abortThrowingProvider: ModelProvider = {
+      name: 'mock',
+      label: 'Mock',
+      roles: ['primary'],
+      defaultModel: 'mock-model',
+      models: ['mock-model'],
+      isConfigured: () => true,
+      listModels: async () => ['mock-model'],
+      async *chat(): AsyncIterable<ModelChunk> {
+        abortCtrl.abort();
+        throw new Error('Stream aborted by caller signal');
+      },
+    };
+
+    const kernel = new AgentKernel({
+      store,
+      router: new ModelRouter({ providers: [abortThrowingProvider], rules: { maxRetriesPerProvider: 0 }, eventBus: bus }),
+      registry,
+      eventBus: bus,
+      policy,
+      skills,
+      config: { maxSteps: 4, runTokenBudget: 10_000, dailyTokenBudget: 50_000, workspaceRoot },
+    });
+
+    const s = store.createSession({ ownerUid: 'u1', workspaceRoot });
+    const res = await kernel.run({
+      sessionId: s.id,
+      prompt: 'Trigger catch-path cancellation',
+      actor: { uid: 'u1', email: 'u1@example.com', role: 'user', via: 'firebase' },
+      signal: abortCtrl.signal,
+    });
+
+    expect(res.state).toBe('CANCELLED');
+    expect(events.some((e) => e.type === 'cancelled')).toBe(true);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    const nodes = store.getSessionNodes(s.id);
+    const cancelNode = nodes.find((n) => n.id === res.headNodeId);
+    expect(cancelNode).toBeDefined();
+    expect(cancelNode?.type).toBe('system');
+    expect(cancelNode?.payload.cancelled).toBe(true);
   });
 });
