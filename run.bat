@@ -283,11 +283,39 @@ exit /b !ERRORLEVEL!
 :configure_loopback_env
 set "HOST=127.0.0.1"
 if "%PORT%"=="" set "PORT=3100"
+set "LOCAL_AUTH_MODE=real"
 
-node -e "const fs=require('fs'); const env={}; if(fs.existsSync('.env')){ for(const line of fs.readFileSync('.env','utf8').split(/\r?\n/)){ const m=line.match(/^([A-Z0-9_]+)=(.*)$/); if(m) env[m[1]]=m[2].trim(); } } const hasFb=Boolean(env.GOOGLE_APPLICATION_CREDENTIALS || env.FIREBASE_PRIVATE_KEY || env.FIREBASE_AUTH_EMULATOR_HOST || env.AUTH_DISABLED==='true' || process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIREBASE_PRIVATE_KEY || process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.AUTH_DISABLED==='true'); process.exit(hasFb?0:1);" >nul 2>&1
-if errorlevel 1 (
-  echo [WARN] Firebase Admin credentials not configured in .env; enabling local AUTH_DISABLED=true on 127.0.0.1.
+node -e "const fs=require('fs'); const env={}; if(fs.existsSync('.env')){ for(const line of fs.readFileSync('.env','utf8').split(/\r?\n/)){ const m=line.match(/^([A-Z0-9_]+)=(.*)$/); if(m) env[m[1]]=m[2].trim(); } } const merged={...env, ...process.env}; const hasAdmin=Boolean(merged.GOOGLE_APPLICATION_CREDENTIALS || (merged.FIREBASE_PROJECT_ID && merged.FIREBASE_CLIENT_EMAIL && merged.FIREBASE_PRIVATE_KEY) || merged.FIREBASE_AUTH_EMULATOR_HOST); if(merged.AUTH_DISABLED==='true' || merged.HARNESS_DEV_BYPASS==='1'){ process.exit(2); } process.exit(hasAdmin?0:1);" >nul 2>&1
+set "FB_CHECK_EC=!ERRORLEVEL!"
+if "!FB_CHECK_EC!"=="0" (
+  set "AUTH_DISABLED=false"
+  set "LOCAL_AUTH_MODE=real"
+) else if "!FB_CHECK_EC!"=="2" (
+  echo [WARN] Local dev bypass active ^(AUTH_DISABLED=true on 127.0.0.1^). Never use in production.
   set "AUTH_DISABLED=true"
+  set "LOCAL_AUTH_MODE=dev_bypass"
+) else (
+  echo [WARN] Firebase Admin credentials are not configured in ".env".
+  if "!IS_TTY!"=="1" (
+    set "BYPASS_CHOICE="
+    set /p "BYPASS_CHOICE=Enable local dev bypass? [y/N]: "
+    if /I "!BYPASS_CHOICE!"=="Y" (
+      echo [WARN] Enabling local dev bypass ^(AUTH_DISABLED=true on 127.0.0.1^).
+      set "AUTH_DISABLED=true"
+      set "LOCAL_AUTH_MODE=dev_bypass"
+    ) else if /I "!BYPASS_CHOICE!"=="YES" (
+      echo [WARN] Enabling local dev bypass ^(AUTH_DISABLED=true on 127.0.0.1^).
+      set "AUTH_DISABLED=true"
+      set "LOCAL_AUTH_MODE=dev_bypass"
+    ) else (
+      call :print_firebase_env_help
+      exit /b 2
+    )
+  ) else (
+    echo [ERROR] Non-interactive run without Firebase Admin credentials ^(set HARNESS_DEV_BYPASS=1 to allow local bypass^).
+    call :print_firebase_env_help
+    exit /b 2
+  )
 )
 
 node -e "const fs=require('fs'); const env={}; if(fs.existsSync('.env')){ for(const line of fs.readFileSync('.env','utf8').split(/\r?\n/)){ const m=line.match(/^([A-Z0-9_]+)=(.*)$/); if(m) env[m[1]]=m[2].trim(); } } const hasLlm=Boolean(env.GROQ_API_KEY || env.NVIDIA_API_KEY || env.MOCK_PROVIDER==='true' || process.env.GROQ_API_KEY || process.env.NVIDIA_API_KEY || process.env.MOCK_PROVIDER==='true'); process.exit(hasLlm?0:1);" >nul 2>&1
@@ -295,6 +323,23 @@ if errorlevel 1 (
   echo [WARN] No GROQ_API_KEY or NVIDIA_API_KEY set in .env; enabling MOCK_PROVIDER=true for local run.
   set "MOCK_PROVIDER=true"
 )
+exit /b 0
+
+:print_firebase_env_help
+echo.
+echo Add the following placeholder lines to ".env" to configure real Firebase Google Sign-In:
+echo   AUTH_DISABLED=false
+echo   FIREBASE_PROJECT_ID=your-firebase-project-id
+echo   GOOGLE_APPLICATION_CREDENTIALS=C:\path\to\service-account.json
+echo   VITE_FIREBASE_API_KEY=your-web-api-key
+echo   VITE_FIREBASE_AUTH_DOMAIN=your-firebase-project-id.firebaseapp.com
+echo   VITE_FIREBASE_PROJECT_ID=your-firebase-project-id
+echo   VITE_FIREBASE_STORAGE_BUCKET=your-firebase-project-id.firebasestorage.app
+echo   VITE_FIREBASE_MESSAGING_SENDER_ID=your-messaging-sender-id
+echo   VITE_FIREBASE_APP_ID=your-web-app-id
+echo.
+echo See README.md ^("Enable Google login"^) for Firebase Console setup steps, then run
+echo "pnpm check:auth" to validate your configuration.
 exit /b 0
 
 :has_live_llm_keys
@@ -312,6 +357,15 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :configure_loopback_env
+if errorlevel 1 exit /b !ERRORLEVEL!
+if not "!LOCAL_AUTH_MODE!"=="dev_bypass" (
+  echo [auth] Checking Firebase configuration ^(scripts\check-auth-setup.mjs^)...
+  node "scripts\check-auth-setup.mjs"
+  if errorlevel 1 (
+    echo [ERROR] Firebase auth setup check failed. Update ".env" or set HARNESS_DEV_BYPASS=1 for local dev bypass.
+    exit /b 2
+  )
+)
 set "STUDIO_URL=http://127.0.0.1:!PORT!/"
 echo [start] Starting Agent Harness Studio on !STUDIO_URL! ^(HOST=!HOST!^)...
 call :spawn_browser_opener
@@ -325,6 +379,7 @@ if errorlevel 1 exit /b !ERRORLEVEL!
 call :ensure_build
 if errorlevel 1 exit /b !ERRORLEVEL!
 call :configure_loopback_env
+if errorlevel 1 exit /b !ERRORLEVEL!
 echo [dev] Launching API server ^(127.0.0.1:3100^) and Vite dev server ^(http://localhost:5173^)...
 set "HARNESS_PNPM=!PNPM_BIN!"
 set "HARNESS_PNPM_NPX=!PNPM_IS_NPX!"
@@ -556,17 +611,21 @@ if "!ALL_NO_START!"=="1" (
   call :record_result "7. Start Studio" "SKIPPED" "--no-start"
 ) else (
   call :configure_loopback_env
-  echo [start] Launching Agent Harness Server window on http://127.0.0.1:!PORT!/...
-  start "Agent Harness Server" /D "%CD%" cmd /S /k "node packages\server\dist\bin.js"
-  node -e "const port=process.env.PORT||'3100'; const url='http://127.0.0.1:'+port+'/health'; const deadline=Date.now()+30000; async function poll(){ while(Date.now()<deadline){ try{ const r=await fetch(url); if(r.status===200){ process.exit(0); } }catch{} await new Promise(r=>setTimeout(r,500)); } process.exit(1); } poll();"
-  set "SC=!ERRORLEVEL!"
-  if "!SC!"=="0" (
-    if not "%HARNESS_NO_BROWSER%"=="1" (
-      powershell -NoProfile -Command "Start-Process ('http://127.0.0.1:' + (if($env:PORT){$env:PORT}else{'3100'}) + '/')" >nul 2>&1
-    )
-    call :record_result "7. Start Studio" "PASS" "Listening on http://127.0.0.1:!PORT!/"
+  if errorlevel 1 (
+    call :record_result "7. Start Studio" "FAIL" "Firebase creds missing (set HARNESS_DEV_BYPASS=1)"
   ) else (
-    call :record_result "7. Start Studio" "FAIL" "Health check timed out after 30s"
+    echo [start] Launching Agent Harness Server window on http://127.0.0.1:!PORT!/...
+    start "Agent Harness Server" /D "%CD%" cmd /S /k "node packages\server\dist\bin.js"
+    node -e "const port=process.env.PORT||'3100'; const url='http://127.0.0.1:'+port+'/health'; const deadline=Date.now()+30000; async function poll(){ while(Date.now()<deadline){ try{ const r=await fetch(url); if(r.status===200){ process.exit(0); } }catch{} await new Promise(r=>setTimeout(r,500)); } process.exit(1); } poll();"
+    set "SC=!ERRORLEVEL!"
+    if "!SC!"=="0" (
+      if not "%HARNESS_NO_BROWSER%"=="1" (
+        powershell -NoProfile -Command "Start-Process ('http://127.0.0.1:' + (if($env:PORT){$env:PORT}else{'3100'}) + '/')" >nul 2>&1
+      )
+      call :record_result "7. Start Studio" "PASS" "Listening on http://127.0.0.1:!PORT!/"
+    ) else (
+      call :record_result "7. Start Studio" "FAIL" "Health check timed out after 30s"
+    )
   )
 )
 

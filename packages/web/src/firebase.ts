@@ -29,15 +29,50 @@ export const firebaseConfig = {
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let emulatorConnected = false;
+let runtimeEmulatorHost: string | null = null;
+let runtimeProjectId: string | null = null;
 
 export function hasFirebaseWebConfig(): boolean {
   return Boolean(firebaseConfig.apiKey && firebaseConfig.appId);
 }
 
+export function hasRuntimeFirebaseAuth(): boolean {
+  return hasFirebaseWebConfig() || Boolean(runtimeEmulatorHost || viteEnv.VITE_FIREBASE_AUTH_EMULATOR_HOST);
+}
+
+export function configureRuntimeAuthEmulator(
+  emulatorHost?: string | null,
+  projectId?: string | null
+): void {
+  const nextHost = emulatorHost?.trim() || null;
+  if (nextHost && nextHost !== runtimeEmulatorHost) {
+    runtimeEmulatorHost = nextHost;
+    runtimeProjectId = projectId?.trim() || null;
+    if (typeof window !== 'undefined' && hasRuntimeFirebaseAuth()) {
+      getFirebaseAuth();
+    }
+  } else if (projectId?.trim()) {
+    runtimeProjectId = projectId.trim();
+  }
+}
+
 export function getFirebaseApp(): FirebaseApp {
   if (cachedApp) return cachedApp;
   const existing = getApps();
-  cachedApp = existing.length > 0 && existing[0] ? existing[0] : initializeApp(firebaseConfig);
+  if (existing.length > 0 && existing[0]) {
+    cachedApp = existing[0];
+    return cachedApp;
+  }
+  const effectiveConfig =
+    runtimeEmulatorHost && !hasFirebaseWebConfig()
+      ? {
+          ...firebaseConfig,
+          apiKey: firebaseConfig.apiKey || 'emulator-fake-api-key',
+          appId: firebaseConfig.appId || '1:0:web:emulator',
+          projectId: runtimeProjectId || firebaseConfig.projectId,
+        }
+      : firebaseConfig;
+  cachedApp = initializeApp(effectiveConfig);
   return cachedApp;
 }
 
@@ -55,11 +90,17 @@ export async function initFirebaseAnalytics(): Promise<Analytics | null> {
 }
 
 export function getFirebaseAuth(): Auth {
-  if (cachedAuth) return cachedAuth;
+  const host = runtimeEmulatorHost || viteEnv.VITE_FIREBASE_AUTH_EMULATOR_HOST?.trim();
+  if (cachedAuth) {
+    if (host && !emulatorConnected) {
+      connectAuthEmulator(cachedAuth, `http://${host}`, { disableWarnings: true });
+      emulatorConnected = true;
+    }
+    return cachedAuth;
+  }
   const auth = getAuth(getFirebaseApp());
-  const emulatorHost = viteEnv.VITE_FIREBASE_AUTH_EMULATOR_HOST;
-  if (emulatorHost && !emulatorConnected) {
-    connectAuthEmulator(auth, `http://${emulatorHost}`, { disableWarnings: true });
+  if (host && !emulatorConnected) {
+    connectAuthEmulator(auth, `http://${host}`, { disableWarnings: true });
     emulatorConnected = true;
   }
   cachedAuth = auth;
@@ -74,8 +115,10 @@ export function createGoogleAuthProvider(): GoogleAuthProvider {
   return provider;
 }
 
-export async function signInWithGoogle(): Promise<User | null> {
-  if (!hasFirebaseWebConfig()) {
+export async function signInWithGoogle(options?: {
+  onPopupBlocked?: () => void;
+}): Promise<User | null> {
+  if (!hasRuntimeFirebaseAuth()) {
     throw new Error(
       'Firebase web client keys are not configured. Set VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID in .env before signing in with Google.'
     );
@@ -88,6 +131,7 @@ export async function signInWithGoogle(): Promise<User | null> {
   } catch (err) {
     const code = (err as { code?: string }).code;
     if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      options?.onPopupBlocked?.();
       await signInWithRedirect(auth, provider);
       return null;
     }
@@ -96,7 +140,7 @@ export async function signInWithGoogle(): Promise<User | null> {
 }
 
 export async function resolveGoogleRedirectResult(): Promise<User | null> {
-  if (!hasFirebaseWebConfig()) return null;
+  if (!hasRuntimeFirebaseAuth()) return null;
   try {
     const res = await getRedirectResult(getFirebaseAuth());
     return res?.user ?? null;
@@ -106,12 +150,12 @@ export async function resolveGoogleRedirectResult(): Promise<User | null> {
 }
 
 export async function signOutUser(): Promise<void> {
-  if (!hasFirebaseWebConfig()) return;
+  if (!hasRuntimeFirebaseAuth()) return;
   await signOut(getFirebaseAuth());
 }
 
 export function watchAuthState(callback: (user: User | null) => void): Unsubscribe {
-  if (!hasFirebaseWebConfig()) {
+  if (!hasRuntimeFirebaseAuth()) {
     return () => {};
   }
   return onAuthStateChanged(getFirebaseAuth(), callback);

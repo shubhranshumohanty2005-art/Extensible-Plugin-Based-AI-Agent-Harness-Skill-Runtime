@@ -13,6 +13,7 @@
     "demo": "tsx examples/cli.ts",
     "smoke:live": "tsx scripts/smoke-live.ts",
     "smoke:emulator": "tsx scripts/smoke-emulator.ts",
+    "check:auth": "node scripts/check-auth-setup.mjs",
     "set-role": "tsx scripts/set-role.ts",
     "secret-scan": "node scripts/secret-scan.mjs"
   },

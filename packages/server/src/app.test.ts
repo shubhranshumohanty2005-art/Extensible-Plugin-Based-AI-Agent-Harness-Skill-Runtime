@@ -555,4 +555,166 @@ describe('Fastify Server Auth, RBAC, Isolation, SSE Tickets & Rate Limits', () =
     const body = runRes.json() as { result: { finalText: string } };
     expect(body.result.finalText).toContain('container sum passes');
   }, 45_000);
+
+  it('exposes public GET /auth/config for firebase, emulator, and dev_bypass modes with zero secrets', async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'harness-authcfg-'));
+    mkdirSync(path.join(tmp, 'plugins'), { recursive: true });
+    mkdirSync(path.join(tmp, 'skills'), { recursive: true });
+
+    const verifier = makeVerifier({});
+    const dummySecret = 'BEGIN_FAKE_PRIVATE_KEY_SECRET_VALUE';
+
+    // 1. Firebase mode
+    const fbApp = await buildHarnessServer({
+      config: loadConfigFromEnv({
+        HOST: '127.0.0.1',
+        PORT: '0',
+        DB_PATH: ':memory:',
+        AUTH_DISABLED: 'false',
+        FIREBASE_PROJECT_ID: 'proj-firebase-1',
+        FIREBASE_CLIENT_EMAIL: 'svc@proj-firebase-1.iam.gserviceaccount.com',
+        FIREBASE_PRIVATE_KEY: dummySecret,
+        MOCK_PROVIDER: 'true',
+        WORKSPACE_ROOT: tmp,
+        PLUGINS_DIR: path.join(tmp, 'plugins'),
+        SKILLS_DIR: path.join(tmp, 'skills'),
+        SANDBOX_MODE: 'local',
+      }),
+      firebaseVerifier: verifier,
+      providers: [new MockProvider()],
+      enablePluginWatcher: false,
+    });
+    cleanups.push(async () => fbApp.close());
+
+    const fbRes = await fbApp.fastify.inject({ method: 'GET', url: '/auth/config' });
+    expect(fbRes.statusCode).toBe(200);
+    const fbJson = fbRes.json() as Record<string, unknown>;
+    expect(fbJson).toEqual({
+      mode: 'firebase',
+      googleEnabled: true,
+      projectId: 'proj-firebase-1',
+      requireLogin: true,
+    });
+    expect(fbRes.body).not.toContain(dummySecret);
+    expect(fbRes.body).not.toContain('iam.gserviceaccount.com');
+    expect(Object.keys(fbJson)).not.toContain('privateKey');
+    expect(Object.keys(fbJson)).not.toContain('clientEmail');
+
+    // 2. Emulator mode
+    const emuApp = await buildHarnessServer({
+      config: loadConfigFromEnv({
+        HOST: '127.0.0.1',
+        PORT: '0',
+        DB_PATH: ':memory:',
+        AUTH_DISABLED: 'false',
+        FIREBASE_PROJECT_ID: 'proj-emulator-1',
+        FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
+        MOCK_PROVIDER: 'true',
+        WORKSPACE_ROOT: tmp,
+        PLUGINS_DIR: path.join(tmp, 'plugins'),
+        SKILLS_DIR: path.join(tmp, 'skills'),
+        SANDBOX_MODE: 'local',
+      }),
+      firebaseVerifier: verifier,
+      providers: [new MockProvider()],
+      enablePluginWatcher: false,
+    });
+    cleanups.push(async () => emuApp.close());
+
+    const emuRes = await emuApp.fastify.inject({ method: 'GET', url: '/auth/config' });
+    expect(emuRes.statusCode).toBe(200);
+    expect(emuRes.json()).toEqual({
+      mode: 'emulator',
+      googleEnabled: true,
+      projectId: 'proj-emulator-1',
+      requireLogin: true,
+      emulatorHost: '127.0.0.1:9099',
+    });
+
+    // 3. Dev bypass mode (STUDIO_REQUIRE_LANDING defaults to true, and respects false)
+    const devApp = await buildHarnessServer({
+      config: loadConfigFromEnv({
+        HOST: '127.0.0.1',
+        PORT: '0',
+        DB_PATH: ':memory:',
+        AUTH_DISABLED: 'true',
+        FIREBASE_PROJECT_ID: 'proj-dev-1',
+        MOCK_PROVIDER: 'true',
+        WORKSPACE_ROOT: tmp,
+        PLUGINS_DIR: path.join(tmp, 'plugins'),
+        SKILLS_DIR: path.join(tmp, 'skills'),
+        SANDBOX_MODE: 'local',
+      }),
+      providers: [new MockProvider()],
+      enablePluginWatcher: false,
+    });
+    cleanups.push(async () => devApp.close());
+
+    const devRes = await devApp.fastify.inject({ method: 'GET', url: '/auth/config' });
+    expect(devRes.statusCode).toBe(200);
+    expect(devRes.json()).toEqual({
+      mode: 'dev_bypass',
+      googleEnabled: false,
+      projectId: 'proj-dev-1',
+      requireLogin: true,
+    });
+
+    const devNoLandingApp = await buildHarnessServer({
+      config: loadConfigFromEnv({
+        HOST: '127.0.0.1',
+        PORT: '0',
+        DB_PATH: ':memory:',
+        AUTH_DISABLED: 'true',
+        STUDIO_REQUIRE_LANDING: 'false',
+        FIREBASE_PROJECT_ID: 'proj-dev-1',
+        MOCK_PROVIDER: 'true',
+        WORKSPACE_ROOT: tmp,
+        PLUGINS_DIR: path.join(tmp, 'plugins'),
+        SKILLS_DIR: path.join(tmp, 'skills'),
+        SANDBOX_MODE: 'local',
+      }),
+      providers: [new MockProvider()],
+      enablePluginWatcher: false,
+    });
+    cleanups.push(async () => {
+      await devNoLandingApp.close();
+      rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const devNoLandingRes = await devNoLandingApp.fastify.inject({ method: 'GET', url: '/auth/config' });
+    expect(devNoLandingRes.statusCode).toBe(200);
+    expect(devNoLandingRes.json()).toEqual({
+      mode: 'dev_bypass',
+      googleEnabled: false,
+      projectId: 'proj-dev-1',
+      requireLogin: false,
+    });
+  });
+
+  it('refuses to start server with AUTH_DISABLED=true on non-loopback host', async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'harness-nonloop-'));
+    mkdirSync(path.join(tmp, 'plugins'), { recursive: true });
+    mkdirSync(path.join(tmp, 'skills'), { recursive: true });
+    try {
+      await expect(
+        buildHarnessServer({
+          config: loadConfigFromEnv({
+            HOST: '0.0.0.0',
+            PORT: '0',
+            DB_PATH: ':memory:',
+            AUTH_DISABLED: 'true',
+            MOCK_PROVIDER: 'true',
+            WORKSPACE_ROOT: tmp,
+            PLUGINS_DIR: path.join(tmp, 'plugins'),
+            SKILLS_DIR: path.join(tmp, 'skills'),
+            SANDBOX_MODE: 'local',
+          }),
+          providers: [new MockProvider()],
+          enablePluginWatcher: false,
+        })
+      ).rejects.toThrow(/127\.0\.0\.1/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

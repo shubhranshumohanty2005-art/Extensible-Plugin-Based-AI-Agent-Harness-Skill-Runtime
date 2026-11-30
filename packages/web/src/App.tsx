@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import './styles.css';
 import {
   Activity,
+  AlertTriangle,
   Cpu,
   Download,
   GitBranch,
@@ -22,6 +23,7 @@ import {
   createSession,
   deleteSession,
   exportSessionBundle,
+  fetchAuthConfig,
   fetchCostReport,
   fetchHealth,
   fetchMe,
@@ -39,18 +41,21 @@ import { ApprovalModal } from './components/ApprovalModal.js';
 import { BranchDiffCostPanel } from './components/BranchDiffCostPanel.js';
 import { DagCanvas } from './components/DagCanvas.js';
 import { ForkDialog } from './components/ForkDialog.js';
+import { Landing } from './components/Landing.js';
+import { Login } from './components/Login.js';
 import { NodeInspector } from './components/NodeInspector.js';
 import { OverviewPanel } from './components/OverviewModal.js';
 import {
+  configureRuntimeAuthEmulator,
   initFirebaseAnalytics,
   resolveGoogleRedirectResult,
-  signInWithGoogle,
   signOutUser,
   watchAuthState,
 } from './firebase.js';
 import { INITIAL_RUN_STATE, sseReducer } from './state/sseReducer.js';
 import type {
   ActorProfile,
+  AuthConfigResponse,
   BranchDiffDto,
   BranchInfoDto,
   DagNodeDto,
@@ -61,6 +66,39 @@ import type {
 } from './types.js';
 
 type ActiveTab = 'studio' | 'compare' | 'admin' | 'overview';
+type RouteView =
+  | { page: 'landing' }
+  | { page: 'login' }
+  | { page: 'studio'; tab: ActiveTab }
+  | { page: 'unknown' };
+
+const DEV_BYPASS_STORAGE_KEY = 'harness_dev_bypass_accepted';
+
+function parseHashRoute(hash: string): RouteView {
+  const cleaned = hash.replace(/^#/, '');
+  if (cleaned === '' || cleaned === '/') return { page: 'landing' };
+  if (cleaned === '/login') return { page: 'login' };
+  if (cleaned === '/studio') return { page: 'studio', tab: 'studio' };
+  if (cleaned === '/studio/compare') return { page: 'studio', tab: 'compare' };
+  if (cleaned === '/studio/admin') return { page: 'studio', tab: 'admin' };
+  if (cleaned === '/studio/overview') return { page: 'studio', tab: 'overview' };
+  if (cleaned.startsWith('/studio/')) return { page: 'studio', tab: 'studio' };
+  return { page: 'unknown' };
+}
+
+function tabToHash(tab: ActiveTab): string {
+  if (tab === 'studio') return '#/studio';
+  return `#/studio/${tab}`;
+}
+
+function userInitials(email: string | null | undefined, uid: string | null | undefined): string {
+  const source = (email || uid || 'U').trim();
+  const parts = source.split(/[@._\-\s]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? 'U'}${parts[1]![0] ?? ''}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
 
 export function App() {
   const defaultBaseUrl =
@@ -70,11 +108,26 @@ export function App() {
 
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
+  const [hash, setHash] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.hash || '#/' : '#/'
+  );
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
+  const [authConfigLoaded, setAuthConfigLoaded] = useState(false);
+  const [authConfigError, setAuthConfigError] = useState<string | null>(null);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [manualToken, setManualToken] = useState<string>('');
+  const [tokenAuthActive, setTokenAuthActive] = useState(false);
+  const [devBypassAccepted, setDevBypassAccepted] = useState<boolean>(() => {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DEV_BYPASS_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showRealAuthHelp, setShowRealAuthHelp] = useState(false);
+
   const [actor, setActor] = useState<ActorProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [mintedApiKey, setMintedApiKey] = useState<string | null>(null);
@@ -106,6 +159,32 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
+  const route = useMemo(() => parseHashRoute(hash), [hash]);
+  const activeTab: ActiveTab = route.page === 'studio' ? route.tab : 'studio';
+
+  const navigate = useCallback((nextHash: string) => {
+    const target = nextHash.startsWith('#') ? nextHash : `#${nextHash}`;
+    if (typeof window !== 'undefined') {
+      if (window.location.hash !== target) {
+        window.location.hash = target;
+      }
+    }
+    setHash(target);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.location.hash) {
+      window.location.hash = '#/';
+      setHash('#/');
+    }
+    const onHashChange = () => {
+      setHash(window.location.hash || '#/');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
@@ -115,16 +194,45 @@ export function App() {
     return manualToken.trim() || undefined;
   }, [firebaseUser, manualToken]);
 
-  const refreshHealth = useCallback(async () => {
+  const refreshServerInfo = useCallback(async () => {
     try {
-      const h = await fetchHealth(baseUrl);
+      const [h, cfg] = await Promise.all([
+        fetchHealth(baseUrl),
+        fetchAuthConfig(baseUrl).catch(() => null),
+      ]);
       setHealth(h);
-    } catch {
+      if (cfg) {
+        setAuthConfig(cfg);
+        setAuthConfigError(null);
+        if (cfg.mode === 'emulator' && cfg.emulatorHost) {
+          configureRuntimeAuthEmulator(cfg.emulatorHost, cfg.projectId);
+        }
+      } else {
+        setAuthConfig({
+          mode: h.authDisabled ? 'dev_bypass' : 'firebase',
+          googleEnabled: !h.authDisabled,
+          projectId: null,
+          requireLogin: true,
+        });
+        setAuthConfigError(null);
+      }
+    } catch (err) {
       setHealth(null);
+      setAuthConfig((prev) =>
+        prev ?? {
+          mode: 'firebase',
+          googleEnabled: true,
+          projectId: null,
+          requireLogin: true,
+        }
+      );
+      setAuthConfigError(err instanceof Error ? err.message : 'Offline');
+    } finally {
+      setAuthConfigLoaded(true);
     }
   }, [baseUrl]);
 
-  const refreshActorAndSessions = useCallback(async () => {
+  const refreshActorAndSessions = useCallback(async (): Promise<ActorProfile | null> => {
     try {
       const token = await getToken();
       const me = await fetchMe(baseUrl, token);
@@ -135,9 +243,11 @@ export function App() {
       if (list.length > 0 && !activeSessionId) {
         setActiveSessionId(list[0]!.id);
       }
+      return me;
     } catch (err) {
       setActor(null);
       setAuthError(err instanceof Error ? err.message : 'Not authenticated');
+      return null;
     }
   }, [baseUrl, getToken, activeSessionId]);
 
@@ -187,6 +297,8 @@ export function App() {
     [baseUrl, getToken, diffBranchA, diffBranchB, branches]
   );
 
+  const [resolvedFirebaseToken, setResolvedFirebaseToken] = useState<string | undefined>(undefined);
+
   useEffect(() => {
     void initFirebaseAnalytics();
     void resolveGoogleRedirectResult().then((user) => {
@@ -199,14 +311,44 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void refreshHealth();
-  }, [refreshHealth]);
+    let cancelled = false;
+    if (!firebaseUser) {
+      setResolvedFirebaseToken(undefined);
+      return;
+    }
+    void firebaseUser.getIdToken().then((tok) => {
+      if (!cancelled) setResolvedFirebaseToken(tok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser]);
 
   useEffect(() => {
-    if (firebaseUser || health?.authDisabled) {
+    void refreshServerInfo();
+  }, [refreshServerInfo]);
+
+  const isDevBypass = authConfig?.mode === 'dev_bypass';
+  const bypassAllowed = Boolean(isDevBypass && (devBypassAccepted || authConfig?.requireLogin === false));
+  const isAuthenticated = Boolean(actor || firebaseUser || tokenAuthActive || bypassAllowed);
+
+  useEffect(() => {
+    if (!authConfigLoaded) return;
+    if (firebaseUser || tokenAuthActive || bypassAllowed) {
       void refreshActorAndSessions();
     }
-  }, [firebaseUser, health?.authDisabled, refreshActorAndSessions]);
+  }, [authConfigLoaded, firebaseUser, tokenAuthActive, bypassAllowed, refreshActorAndSessions]);
+
+  useEffect(() => {
+    if (!authConfigLoaded) return;
+    if (!isAuthenticated && (route.page === 'studio' || route.page === 'unknown')) {
+      navigate('#/login');
+      return;
+    }
+    if (isAuthenticated && (route.page === 'landing' || route.page === 'login' || route.page === 'unknown')) {
+      navigate('#/studio');
+    }
+  }, [authConfigLoaded, isAuthenticated, route.page, navigate]);
 
   useEffect(() => {
     if (activeSessionId && actor) {
@@ -267,24 +409,55 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mergedNodes.length]);
 
-  const handleGoogleSignIn = async () => {
-    try {
-      setAuthError(null);
-      const user = await signInWithGoogle();
-      if (user) setFirebaseUser(user);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed');
+  const handleSubmitToken = async () => {
+    setAuthError(null);
+    const token = manualToken.trim();
+    if (!token) {
+      throw new Error('Enter a Bearer ID token or harness API key.');
     }
+    const me = await fetchMe(baseUrl, token);
+    setActor(me);
+    setTokenAuthActive(true);
+    const list = await listSessions(baseUrl, token);
+    setSessions(list);
+    if (list.length > 0 && !activeSessionId) {
+      setActiveSessionId(list[0]!.id);
+    }
+    navigate('#/studio');
+  };
+
+  const handleDevBypassContinue = async () => {
+    try {
+      sessionStorage.setItem(DEV_BYPASS_STORAGE_KEY, '1');
+    } catch {
+      // ignore sessionStorage failure in restricted contexts
+    }
+    setDevBypassAccepted(true);
+    setAuthError(null);
+    await refreshActorAndSessions();
+    navigate('#/studio');
   };
 
   const handleSignOut = async () => {
+    try {
+      sessionStorage.removeItem(DEV_BYPASS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setDevBypassAccepted(false);
+    setTokenAuthActive(false);
+    setShowRealAuthHelp(false);
     setManualToken('');
     setMintedApiKey(null);
     if (firebaseUser) await signOutUser();
+    setFirebaseUser(null);
+    setResolvedFirebaseToken(undefined);
     setActor(null);
     setSessions([]);
     setActiveSessionId(null);
     setTreeNodes([]);
+    dispatch({ type: 'CLEAR_LIVE' });
+    navigate('#/');
   };
 
   const handleCreateSession = async () => {
@@ -401,8 +574,59 @@ export function App() {
     }
   };
 
+  if (!authConfigLoaded && (route.page === 'studio' || route.page === 'unknown')) {
+    return (
+      <div className="login-page">
+        <main className="login-main">
+          <div className="login-card" role="status">
+            Loading Agent Harness Studio...
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (route.page === 'landing' && !isAuthenticated) {
+    return (
+      <Landing
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onGoToLogin={() => navigate('#/login')}
+        authConfig={authConfig}
+      />
+    );
+  }
+
+  if (route.page === 'login' || (!isAuthenticated && (route.page === 'studio' || route.page === 'unknown'))) {
+    return (
+      <Login
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        authConfig={authConfig}
+        authConfigError={authConfigError}
+        baseUrl={baseUrl}
+        onChangeBaseUrl={setBaseUrl}
+        manualToken={manualToken}
+        onChangeManualToken={setManualToken}
+        onSubmitToken={handleSubmitToken}
+        onGoogleAuthenticated={(user) => {
+          if (user) {
+            setFirebaseUser(user);
+            navigate('#/studio');
+          }
+        }}
+        onDevBypassContinue={handleDevBypassContinue}
+        onBackHome={() => navigate('#/')}
+        authError={authError}
+      />
+    );
+  }
+
+  const displayEmail = actor?.email ?? firebaseUser?.email ?? actor?.uid ?? 'Signing in...';
+  const avatarInitials = userInitials(displayEmail, actor?.uid);
+
   return (
-    <div className="studio-shell">
+    <div className="studio-shell" data-testid="studio-shell">
       {/* Top Navbar */}
       <header className="studio-topbar">
         <div className="brand-wrap">
@@ -415,7 +639,7 @@ export function App() {
           <button
             type="button"
             className={`tab-btn ${activeTab === 'studio' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('studio')}
+            onClick={() => navigate(tabToHash('studio'))}
             data-testid="tab-studio"
           >
             DAG Studio
@@ -423,7 +647,7 @@ export function App() {
           <button
             type="button"
             className={`tab-btn ${activeTab === 'compare' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('compare')}
+            onClick={() => navigate(tabToHash('compare'))}
             data-testid="tab-compare"
           >
             Diff &amp; Cost
@@ -432,7 +656,7 @@ export function App() {
             <button
               type="button"
               className={`tab-btn ${activeTab === 'admin' ? 'is-active' : ''}`}
-              onClick={() => setActiveTab('admin')}
+              onClick={() => navigate(tabToHash('admin'))}
               data-testid="tab-admin"
             >
               <Shield size={13} />
@@ -442,7 +666,7 @@ export function App() {
           <button
             type="button"
             className={`tab-btn ${activeTab === 'overview' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('overview')}
+            onClick={() => navigate(tabToHash('overview'))}
             data-testid="tab-overview"
           >
             Overview
@@ -456,6 +680,39 @@ export function App() {
               ? `${health.sandboxMode ?? 'local'} • ${health.providers.filter((p) => p.configured).map((p) => p.name).join('+') || 'mock'}`
               : 'Offline'}
           </span>
+
+          <div className="header-user-pill" data-testid="studio-user-profile">
+            {firebaseUser?.photoURL ? (
+              <img
+                src={firebaseUser.photoURL}
+                alt={displayEmail}
+                className="user-avatar-img"
+              />
+            ) : (
+              <span className="user-avatar-fallback" aria-hidden="true">
+                {avatarInitials}
+              </span>
+            )}
+            <span className="header-user-email" title={displayEmail} data-testid="actor-email">
+              {displayEmail}
+            </span>
+            {actor && (
+              <span className="badge" data-testid="actor-role-badge">
+                {actor.role}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => void handleSignOut()}
+              aria-label="Sign out"
+              data-testid="signout-btn"
+            >
+              <LogOut size={13} aria-hidden="true" />
+              Sign out
+            </button>
+          </div>
+
           <button
             type="button"
             className="btn-icon"
@@ -469,15 +726,50 @@ export function App() {
         </div>
       </header>
 
+      {isDevBypass && (
+        <div className="dev-bypass-banner" role="alert" data-testid="dev-bypass-banner">
+          <div className="dev-bypass-banner-left">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>DEV MODE: authentication is disabled. Local only.</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => setShowRealAuthHelp((v) => !v)}
+            data-testid="use-real-signin-btn"
+          >
+            Use real sign-in
+          </button>
+        </div>
+      )}
+
+      {isDevBypass && showRealAuthHelp && (
+        <div className="dev-bypass-help-panel" role="region" aria-label="Configure Firebase sign-in" data-testid="real-signin-instructions">
+          <div>
+            <strong>Switch to Real Firebase Google Sign-In:</strong> Place your Firebase Admin service account JSON
+            outside the repo, set <code>FIREBASE_PROJECT_ID</code>, <code>GOOGLE_APPLICATION_CREDENTIALS</code>,{' '}
+            <code>VITE_FIREBASE_API_KEY</code>, <code>VITE_FIREBASE_APP_ID</code>, and <code>AUTH_DISABLED=false</code>{' '}
+            in <code>.env</code>, run <code>pnpm check:auth</code>, rebuild, and restart the server.
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => setShowRealAuthHelp(false)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {activeTab === 'overview' ? (
         <main className="studio-main-scroll">
-          <OverviewPanel onEnterStudio={() => setActiveTab('studio')} />
+          <OverviewPanel onEnterStudio={() => navigate(tabToHash('studio'))} />
         </main>
       ) : activeTab === 'admin' ? (
         <main className="studio-main-scroll">
           <AdminPanel
             baseUrl={baseUrl}
-            token={firebaseUser ? undefined : manualToken || undefined}
+            token={resolvedFirebaseToken || manualToken || undefined}
             role={actor?.role ?? 'viewer'}
           />
         </main>
@@ -487,67 +779,21 @@ export function App() {
           <aside className="studio-sidebar">
             <section className="sidebar-card">
               <div className="sidebar-head">
-                <h4>Authentication</h4>
+                <h4>Account &amp; CLI Key</h4>
                 {actor && (
-                  <span className="badge" data-testid="actor-role-badge">
-                    {actor.role}
-                  </span>
+                  <span className="badge">{actor.via}</span>
                 )}
               </div>
 
               {!actor ? (
                 <div className="stack">
-                  <button
-                    type="button"
-                    className="btn btn-google"
-                    onClick={() => void handleGoogleSignIn()}
-                    data-testid="google-signin-btn"
-                  >
-                    Sign in with Google
-                  </button>
-                  <details className="dev-details">
-                    <summary data-testid="dev-auth-toggle">Token / Emulator / Dev Auth</summary>
-                    <div className="stack" style={{ marginTop: 8 }}>
-                      <input
-                        type="url"
-                        value={baseUrl}
-                        onChange={(e) => setBaseUrl(e.target.value)}
-                        aria-label="Server URL"
-                        placeholder="http://127.0.0.1:3100"
-                      />
-                      <input
-                        type="password"
-                        value={manualToken}
-                        onChange={(e) => setManualToken(e.target.value)}
-                        aria-label="Bearer token or API key"
-                        placeholder="hk_... or ID token (blank if AUTH_DISABLED)"
-                        data-testid="bearer-token-input"
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => void refreshActorAndSessions()}
-                        data-testid="connect-token-btn"
-                      >
-                        Connect
-                      </button>
-                    </div>
-                  </details>
+                  <p className="muted-sm">Verifying session credentials...</p>
                   {authError && <p className="err-text">{authError}</p>}
                 </div>
               ) : (
                 <div className="stack">
                   <div className="actor-line">
                     <span className="actor-email">{actor.email ?? actor.uid}</span>
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      onClick={() => void handleSignOut()}
-                      title="Sign out"
-                      aria-label="Sign out"
-                    >
-                      <LogOut size={14} />
-                    </button>
                   </div>
                   <div className="muted-sm">
                     Budget: {actor.dailyTokensUsed} / {actor.dailyTokenBudget} tok ({actor.via})
@@ -794,7 +1040,7 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => setActiveTab('compare')}
+                onClick={() => navigate(tabToHash('compare'))}
               >
                 <GitBranch size={12} />
                 Diff / Cost

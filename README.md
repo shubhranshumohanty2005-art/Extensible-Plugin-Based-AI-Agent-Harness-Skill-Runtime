@@ -66,6 +66,7 @@ examples/
   cli.ts               # End-to-end demo client using HARNESS_API_KEY + SSE + DAG inspection
 scripts/
   set-role.ts          # Assign Firebase custom claim role + revoke refresh tokens
+  check-auth-setup.mjs # Validate Firebase Admin + Web SDK .env setup cleanly (no secrets)
   smoke-live.ts        # Live Groq + NIM streaming, tool-call, and router fallback verification
   smoke-emulator.ts    # Firebase Auth Emulator Google Sign-In + API key + CLI demo verification
   secret-scan.mjs      # History-safe regex & high-entropy secret scanner for pre-commit and CI
@@ -149,13 +150,24 @@ Set both `GROQ_API_KEY` and `NVIDIA_API_KEY` in `.env`:
 
 ## Firebase Authentication Setup (Free Spark Plan)
 
-1. Go to the [Firebase Console](https://console.firebase.google.com/) and create a project (Spark plan is free).
-2. Navigate to **Build → Authentication → Sign-in method** and enable **Email/Password** and **Google**.
-3. Open **Project Settings → Service Accounts** and click **Generate new private key**.
-4. Configure `.env` using **either**:
-   - `GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json`, **or**
-   - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` (keep `\n` escaped in `.env`).
-5. Optional: set `BOOTSTRAP_ADMIN_EMAIL=you@yourdomain.com` so your first verified login automatically receives the `admin` claim.
+### Enable Google login
+
+Follow these exact Firebase Console steps to enable real Google Sign-In instead of local dev bypass:
+
+1. Open the [Firebase Console](https://console.firebase.google.com/) and select (or create) your project (`extensible-plugin-based-ai` on the free Spark plan).
+2. **Enable Google Provider**: Go to **Build → Authentication → Sign-in method → Add new provider → Google**, toggle **Enable**, select your Project support email, and click **Save**.
+3. **Allow Localhost & Loopback Domains**: Go to **Build → Authentication → Settings → Authorized domains → Add domain** and confirm both `localhost` and `127.0.0.1` are listed (required for Chrome/Edge popups on `http://127.0.0.1:3100/`).
+4. **Web SDK Keys (`VITE_FIREBASE_*`)**: Open **Project Settings (gear icon) → General → Your apps → Web app (`</>`)**, copy `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, and `appId` into `.env` as `VITE_FIREBASE_*` variables, and set `AUTH_DISABLED=false` (with `STUDIO_REQUIRE_LANDING=true`).
+5. **Admin Service Account (`GOOGLE_APPLICATION_CREDENTIALS`)**: Open **Project Settings → Service accounts → Generate new private key**, save the downloaded JSON file **outside** the repository (e.g., `C:\Users\<you>\.secrets\firebase-admin.json`), and set `GOOGLE_APPLICATION_CREDENTIALS` and `FIREBASE_PROJECT_ID` in `.env`.
+6. **Bootstrap Admin**: Set `BOOTSTRAP_ADMIN_EMAIL=you@yourdomain.com` in `.env` so your first verified Google sign-in receives the `admin` role automatically.
+7. **Validate Configuration**:
+   ```powershell
+   D:\npm-global\pnpm.cmd check:auth
+   D:\npm-global\pnpm.cmd -r build
+   .\run.bat start
+   ```
+
+> **Local Dev Bypass (Loopback Only)**: If Firebase Admin credentials are missing in `.env`, `run.bat` no longer enables `AUTH_DISABLED=true` silently — interactive runs prompt `Enable local dev bypass? [y/N]` and non-interactive runs require `HARNESS_DEV_BYPASS=1` (otherwise exiting with code `2`). Even in `dev_bypass`, `STUDIO_REQUIRE_LANDING=true` routes visitors through `#/` Landing -> `#/login` (**Continue as local admin**) -> `#/studio` (persisted in `sessionStorage` only) with an explicit `DEV MODE` banner.
 
 ### Using the Firebase Auth Emulator (Local Dev / Testing)
 
@@ -269,6 +281,8 @@ The web studio (`packages/web`) renders an interactive 4-pane IDE served directl
 
 ### Studio Screenshots
 
+![Landing Page Hero & Capabilities](docs/screenshots/landing.png)
+![Login Page with Auth Mode & Google Sign-In](docs/screenshots/login.png)
 ![High-Risk Tool Approval Modal](docs/screenshots/approval-modal.png)
 ![DAG Studio Canvas & Inspector](docs/screenshots/studio-dag.png)
 ![Branch Diff & Groq vs NIM Cost Chart](docs/screenshots/branch-diff-cost.png)
@@ -319,9 +333,10 @@ D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugi
 # Optional: use bundled Playwright Chromium (requires `pnpm --filter @agent-harness/web exec playwright install chromium`)
 $env:PW_CHANNEL="chromium"; D:\npm-global\firebase.cmd emulators:exec --only auth --project extensible-plugin-based-ai "D:\npm-global\pnpm.cmd --filter @agent-harness/web test:e2e"
 
-# Pre-commit hook & secret scanner
+# Pre-commit hook, secret scanner & Firebase auth checker
 git config core.hooksPath .githooks
 D:\npm-global\pnpm.cmd run secret-scan
+D:\npm-global\pnpm.cmd check:auth
 
 # Live cloud LLM verification (Groq + NIM + router fallback)
 D:\npm-global\pnpm.cmd smoke:live

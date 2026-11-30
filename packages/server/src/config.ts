@@ -30,10 +30,17 @@ export interface ServerRuntimeConfig {
   };
   auth: {
     authDisabled: boolean;
+    requireLanding: boolean;
     requireEmailVerified: boolean;
     allowSelfServe: boolean;
     bootstrapAdminEmail?: string;
     tokenCacheTtlMs: number;
+    firebaseLoadedFromEnv?: boolean;
+    firebaseProjectId?: string;
+    firebaseClientEmail?: string;
+    firebasePrivateKey?: string;
+    googleApplicationCredentials?: string;
+    firebaseAuthEmulatorHost?: string;
   };
   providers: {
     groq: {
@@ -119,10 +126,18 @@ export function loadConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ServerR
     },
     auth: {
       authDisabled: parseBool(env.AUTH_DISABLED, false),
+      requireLanding: parseBool(env.STUDIO_REQUIRE_LANDING, true),
       requireEmailVerified: parseBool(env.REQUIRE_EMAIL_VERIFIED, true),
       allowSelfServe: parseBool(env.ALLOW_SELF_SERVE, false),
       bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL?.trim() || undefined,
       tokenCacheTtlMs: 30_000,
+      firebaseLoadedFromEnv: true,
+      firebaseProjectId:
+        env.FIREBASE_PROJECT_ID?.trim() || env.VITE_FIREBASE_PROJECT_ID?.trim() || undefined,
+      firebaseClientEmail: env.FIREBASE_CLIENT_EMAIL?.trim() || undefined,
+      firebasePrivateKey: env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n') || undefined,
+      googleApplicationCredentials: env.GOOGLE_APPLICATION_CREDENTIALS?.trim() || undefined,
+      firebaseAuthEmulatorHost: env.FIREBASE_AUTH_EMULATOR_HOST?.trim() || undefined,
     },
     providers: {
       groq: {

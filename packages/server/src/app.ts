@@ -83,6 +83,17 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
 
   const store = new HarnessStore(config.storage.dbPath);
   store.pruneAuditLogs(config.audit.retentionDays);
+  const envFirebase = readFirebaseConfigFromEnv();
+  const effectiveFirebase = config.auth.firebaseLoadedFromEnv
+    ? {
+        projectId: config.auth.firebaseProjectId,
+        clientEmail: config.auth.firebaseClientEmail,
+        privateKey: config.auth.firebasePrivateKey,
+        googleApplicationCredentials: config.auth.googleApplicationCredentials,
+        authEmulatorHost: config.auth.firebaseAuthEmulatorHost,
+      }
+    : envFirebase;
+
   const authService = new AuthService(store, {
     authDisabled: config.auth.authDisabled,
     host: config.server.host,
@@ -90,7 +101,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     allowSelfServe: config.auth.allowSelfServe,
     bootstrapAdminEmail: config.auth.bootstrapAdminEmail,
     tokenCacheTtlMs: config.auth.tokenCacheTtlMs,
-    firebase: readFirebaseConfigFromEnv(),
+    firebase: effectiveFirebase,
     verifier: options?.firebaseVerifier,
   });
 
@@ -282,6 +293,23 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
   // ---------------------------------------------------------------------------
   // Auth endpoints
   // ---------------------------------------------------------------------------
+  fastify.get('/auth/config', async () => {
+    const mode: 'firebase' | 'emulator' | 'dev_bypass' = authService.isAuthDisabled
+      ? 'dev_bypass'
+      : effectiveFirebase.authEmulatorHost
+        ? 'emulator'
+        : 'firebase';
+    return {
+      mode,
+      googleEnabled: mode !== 'dev_bypass',
+      projectId: effectiveFirebase.projectId ?? null,
+      requireLogin: mode === 'dev_bypass' ? config.auth.requireLanding : true,
+      ...(mode === 'emulator' && effectiveFirebase.authEmulatorHost
+        ? { emulatorHost: effectiveFirebase.authEmulatorHost }
+        : {}),
+    };
+  });
+
   fastify.get('/auth/me', { preHandler: [authenticate()] }, async (request) => {
     const actor = request.actor!;
     return {

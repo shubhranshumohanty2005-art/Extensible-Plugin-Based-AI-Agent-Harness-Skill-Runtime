@@ -204,14 +204,43 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     }
   });
 
-  test('1. signs in, verifies no query-string token exposure, and creates a session', async () => {
+  test('1. starts on landing, navigates to login, completes Google auth, and creates a session', async () => {
     test.skip(!browser, skipReason);
 
-    await expect(page.getByTestId('google-signin-btn')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('dev-auth-toggle').click();
-    await page.getByTestId('bearer-token-input').fill(authToken);
-    await page.getByTestId('connect-token-btn').click();
+    await expect(page.getByTestId('landing-page')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('landing-signin-btn')).toBeVisible();
+    if (process.env.CAPTURE_SCREENSHOTS === 'true') {
+      mkdirSync(screenshotsDir, { recursive: true });
+      await page.screenshot({ path: path.join(screenshotsDir, 'landing.png'), fullPage: false });
+    }
 
+    await page.getByTestId('landing-signin-btn').click();
+    await expect(page.getByTestId('login-card')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('google-signin-btn')).toBeVisible();
+    if (process.env.CAPTURE_SCREENSHOTS === 'true') {
+      mkdirSync(screenshotsDir, { recursive: true });
+      await page.screenshot({ path: path.join(screenshotsDir, 'login.png'), fullPage: false });
+    }
+
+    const emulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST?.trim();
+    if (emulatorHost) {
+      await expect(page.getByTestId('auth-mode-badge')).toContainText(/Emulator/i);
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 15_000 }),
+        page.getByTestId('google-signin-btn').click(),
+      ]);
+      await popup.waitForLoadState('domcontentloaded');
+      const existingAccount = popup.getByText('e2e-admin@example.com').first();
+      await expect(existingAccount).toBeVisible({ timeout: 10_000 });
+      await existingAccount.click();
+    } else {
+      await page.getByTestId('dev-auth-toggle').click();
+      await page.getByTestId('bearer-token-input').fill(authToken);
+      await page.getByTestId('connect-token-btn').click();
+    }
+
+    await expect(page.getByTestId('studio-shell')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('actor-email')).toHaveText('e2e-admin@example.com', { timeout: 10_000 });
     await expect(page.getByTestId('actor-role-badge')).toHaveText('admin', { timeout: 10_000 });
     await expect(page.getByTestId('tab-admin')).toBeVisible();
 

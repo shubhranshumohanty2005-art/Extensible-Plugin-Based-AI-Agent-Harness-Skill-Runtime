@@ -11,6 +11,16 @@ export interface ActorProfile {
   dailyTokenBudget: number;
 }
 
+export type AuthMode = 'firebase' | 'emulator' | 'dev_bypass';
+
+export interface AuthConfigResponse {
+  mode: AuthMode;
+  googleEnabled: boolean;
+  projectId: string | null;
+  requireLogin: boolean;
+  emulatorHost?: string;
+}
+
 export interface HealthResponse {
   status: string;
   authDisabled: boolean;

@@ -2,6 +2,7 @@ import type {
   ActorProfile,
   AdminUserDto,
   AuditEntryDto,
+  AuthConfigResponse,
   DagNodeDto,
   DagTreeResponse,
   ForkOverridesDto,
@@ -16,7 +17,7 @@ import type {
   UserRole,
 } from './types.js';
 
-export type { ActorProfile, DagTreeResponse, HealthResponse, SessionInfo };
+export type { ActorProfile, AuthConfigResponse, DagTreeResponse, HealthResponse, SessionInfo };
 
 export async function apiRequest<T>(
   baseUrl: string,
@@ -144,6 +145,10 @@ export async function replaySessionStream(
 
 export async function fetchHealth(baseUrl: string): Promise<HealthResponse> {
   return apiRequest<HealthResponse>(baseUrl, '/health');
+}
+
+export async function fetchAuthConfig(baseUrl: string): Promise<AuthConfigResponse> {
+  return apiRequest<AuthConfigResponse>(baseUrl, '/auth/config');
 }
 
 export async function fetchMe(baseUrl: string, token?: string): Promise<ActorProfile> {

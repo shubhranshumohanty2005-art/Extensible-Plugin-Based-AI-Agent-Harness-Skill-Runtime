@@ -9,6 +9,8 @@ vi.mock('./firebase.js', () => ({
   watchAuthState: vi.fn(() => () => {}),
   signInWithGoogle: vi.fn(async () => null),
   signOutUser: vi.fn(async () => {}),
+  configureRuntimeAuthEmulator: vi.fn(),
+  hasRuntimeFirebaseAuth: vi.fn(() => true),
 }));
 
 import { buildDagFlow } from './dag/layout.js';
@@ -20,6 +22,7 @@ import { DagCanvas } from './components/DagCanvas.js';
 import { NodeInspector } from './components/NodeInspector.js';
 import { replaySessionStream, streamSessionWithBearer } from './api.js';
 import { App } from './App.js';
+import { signInWithGoogle, signOutUser } from './firebase.js';
 import type { DagNodeDto } from './types.js';
 
 function makeNode(overrides: Partial<DagNodeDto> & { id: string }): DagNodeDto {
@@ -43,6 +46,8 @@ function makeNode(overrides: Partial<DagNodeDto> & { id: string }): DagNodeDto {
 describe('Phase 4 Studio Unit & RTL Tests', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.location.hash = '#/';
+    sessionStorage.clear();
   });
 
   it('transforms DAG tree into React Flow nodes/edges and collapses/expands long linear chains', () => {
@@ -416,6 +421,12 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
             { status: 200 }
           );
         }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'firebase', googleEnabled: true, projectId: 'proj-test', requireLogin: true }),
+            { status: 200 }
+          );
+        }
         if (url.endsWith('/auth/me')) {
           return new Response(
             JSON.stringify({
@@ -465,10 +476,11 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
       })
     );
 
+    window.location.hash = '#/login';
     render(<App />);
 
     // Sign in as non-admin user via Bearer token drawer -> Admin tab must remain hidden
-    await user.click(screen.getByTestId('dev-auth-toggle'));
+    await user.click(await screen.findByTestId('dev-auth-toggle'));
     await user.type(screen.getByLabelText('Bearer token or API key'), 'user-token');
     await user.click(screen.getByTestId('connect-token-btn'));
     await waitFor(() => expect(screen.getByTestId('actor-role-badge')).toHaveTextContent('user'));
@@ -497,12 +509,191 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // Reconnect as admin -> Admin tab becomes visible
+    // Sign out returns to Landing, then navigate to login & reconnect as admin -> Admin tab becomes visible
     currentRole = 'admin';
-    await user.click(screen.getByLabelText('Sign out'));
-    await user.click(screen.getByTestId('dev-auth-toggle'));
+    await user.click(screen.getByTestId('signout-btn'));
+    await waitFor(() => expect(screen.getByTestId('landing-page')).toBeInTheDocument());
+    await user.click(screen.getByTestId('landing-signin-btn'));
+    await user.click(await screen.findByTestId('dev-auth-toggle'));
     await user.type(screen.getByLabelText('Bearer token or API key'), 'admin-token');
     await user.click(screen.getByTestId('connect-token-btn'));
     await waitFor(() => expect(screen.getByTestId('tab-admin')).toBeInTheDocument());
+  });
+
+  it('redirects unauthenticated users on #/studio or unknown hash to #/login and renders landing CTA', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok', authDisabled: false, providers: [] }), { status: 200 });
+        }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'firebase', googleEnabled: true, projectId: 'proj-1', requireLogin: true }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+      })
+    );
+
+    // Unauthenticated #/studio redirects to #/login without showing "Continue as local admin"
+    window.location.hash = '#/studio';
+    const { unmount } = render(<App />);
+    await waitFor(() => expect(window.location.hash).toBe('#/login'));
+    expect(screen.getByTestId('login-card')).toBeInTheDocument();
+    expect(screen.getByTestId('google-signin-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('dev-bypass-continue-btn')).toBeNull();
+    expect(screen.queryByTestId('dev-bypass-banner')).toBeNull();
+    unmount();
+
+    // Unauthenticated unknown route redirects to #/login
+    window.location.hash = '#/unknown-route';
+    const second = render(<App />);
+    await waitFor(() => expect(window.location.hash).toBe('#/login'));
+    second.unmount();
+
+    // Landing page renders CTA, features, lifecycle, screenshot, footer version, and navigates to #/login
+    window.location.hash = '#/';
+    render(<App />);
+    const landing = await screen.findByTestId('landing-page');
+    expect(landing).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /Agent Harness/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /Event-Driven Kernel/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /Progressive Skills/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /Sandbox & DAG Time-Travel/i })).toBeInTheDocument();
+    expect(screen.getByTestId('landing-github-link')).toBeInTheDocument();
+    expect(screen.getByAltText(/Agent Harness DAG Studio/i)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('landing-signin-btn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/login'));
+  });
+
+  it('redirects to #/studio after Google login, handles popup-blocked errors, and returns to #/ on sign out', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok', authDisabled: false, providers: [] }), { status: 200 });
+        }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'firebase', googleEnabled: true, projectId: 'proj-1', requireLogin: true }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              uid: 'google-u1',
+              email: 'alice@example.com',
+              role: 'user',
+              via: 'firebase',
+              scopes: ['*'],
+              dailyTokensUsed: 0,
+              dailyTokenBudget: 100000,
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/sessions')) {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    vi.mocked(signInWithGoogle).mockRejectedValueOnce(
+      Object.assign(new Error('Popup blocked by browser'), { code: 'auth/popup-blocked' })
+    );
+
+    window.location.hash = '#/login';
+    render(<App />);
+
+    await user.click(await screen.findByTestId('google-signin-btn'));
+    expect(await screen.findByTestId('popup-blocked-alert')).toHaveTextContent(/popup was blocked/i);
+
+    vi.mocked(signInWithGoogle).mockResolvedValueOnce({
+      uid: 'google-u1',
+      email: 'alice@example.com',
+      photoURL: null,
+      getIdToken: async () => 'fake-google-id-token',
+    } as unknown as import('firebase/auth').User);
+
+    await user.click(screen.getByTestId('google-signin-btn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/studio'));
+    expect(await screen.findByTestId('actor-email')).toHaveTextContent('alice@example.com');
+    expect(screen.getByTestId('actor-role-badge')).toHaveTextContent('user');
+
+    await user.click(screen.getByTestId('signout-btn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/'));
+    expect(vi.mocked(signOutUser)).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('landing-page')).toBeInTheDocument();
+  });
+
+  it('gates dev_bypass behind landing/login with sessionStorage persistence and displays persistent DEV MODE banner', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok', authDisabled: true, providers: [] }), { status: 200 });
+        }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'dev_bypass', googleEnabled: false, projectId: null, requireLogin: true }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              uid: 'local-dev-admin',
+              email: 'dev@localhost',
+              role: 'admin',
+              via: 'dev_bypass',
+              scopes: ['*'],
+              dailyTokensUsed: 0,
+              dailyTokenBudget: 100000,
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/sessions')) {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    // Even in dev_bypass, landing page renders first (no automatic redirect to studio)
+    window.location.hash = '#/';
+    render(<App />);
+    expect(await screen.findByTestId('landing-page')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('landing-signin-btn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/login'));
+
+    // Dev bypass shows "Continue as local admin" instead of Google button
+    expect(screen.queryByTestId('google-signin-btn')).toBeNull();
+    const bypassBtn = await screen.findByTestId('dev-bypass-continue-btn');
+    await user.click(bypassBtn);
+
+    await waitFor(() => expect(window.location.hash).toBe('#/studio'));
+    expect(sessionStorage.getItem('harness_dev_bypass_accepted')).toBe('1');
+    const banner = await screen.findByTestId('dev-bypass-banner');
+    expect(banner).toHaveTextContent('DEV MODE: authentication is disabled. Local only.');
+    await user.click(screen.getByTestId('use-real-signin-btn'));
+    expect(screen.getByTestId('real-signin-instructions')).toBeInTheDocument();
+
+    // Sign out clears sessionStorage bypass choice and returns to #/
+    await user.click(screen.getByTestId('signout-btn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/'));
+    expect(sessionStorage.getItem('harness_dev_bypass_accepted')).toBeNull();
   });
 });
