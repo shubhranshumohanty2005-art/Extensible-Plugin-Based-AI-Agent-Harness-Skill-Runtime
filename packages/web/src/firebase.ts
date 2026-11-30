@@ -72,12 +72,15 @@ export function getFirebaseApp(): FirebaseApp {
     cachedApp = existing[0];
     return cachedApp;
   }
-  const effectiveConfig = runtimeEmulatorHost
+  const resolvedProjectId = runtimeProjectId || firebaseConfig.projectId || 'demo-agent-harness';
+  const isEmulator = Boolean(runtimeEmulatorHost || viteEnv.VITE_FIREBASE_AUTH_EMULATOR_HOST?.trim());
+  const effectiveConfig = isEmulator
     ? {
         ...firebaseConfig,
         apiKey: firebaseConfig.apiKey || 'emulator-fake-api-key',
+        authDomain: firebaseConfig.authDomain || `${resolvedProjectId}.firebaseapp.com`,
         appId: firebaseConfig.appId || '1:0:web:emulator',
-        projectId: runtimeProjectId || firebaseConfig.projectId || 'demo-agent-harness',
+        projectId: resolvedProjectId,
       }
     : firebaseConfig;
   cachedApp = initializeApp(effectiveConfig);

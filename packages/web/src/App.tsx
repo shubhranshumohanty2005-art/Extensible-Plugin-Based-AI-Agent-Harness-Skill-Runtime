@@ -53,6 +53,7 @@ import { OpenFilesPanel } from './components/OpenFilesPanel.js';
 import { OverviewPanel } from './components/OverviewModal.js';
 import {
   configureRuntimeAuthEmulator,
+  hasRuntimeFirebaseAuth,
   initFirebaseAnalytics,
   resolveGoogleRedirectResult,
   signOutUser,
@@ -327,8 +328,15 @@ export function App() {
 
   const [resolvedFirebaseToken, setResolvedFirebaseToken] = useState<string | undefined>(undefined);
 
+  const authMode = authConfig?.mode;
+  const authEmulatorHost = authConfig?.emulatorHost;
+
   useEffect(() => {
     void initFirebaseAnalytics();
+  }, []);
+
+  useEffect(() => {
+    if (!hasRuntimeFirebaseAuth()) return;
     void resolveGoogleRedirectResult().then((user) => {
       if (user) setFirebaseUser(user);
     });
@@ -336,7 +344,7 @@ export function App() {
       setFirebaseUser(user);
     });
     return unsub;
-  }, []);
+  }, [authConfigLoaded, authMode, authEmulatorHost]);
 
   useEffect(() => {
     let cancelled = false;
