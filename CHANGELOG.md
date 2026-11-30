@@ -2,6 +2,21 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.6] - 2026-11-30
+
+### CI Emulator Auth Fix & Production Deployment Guide
+
+### Fixed
+- **Firebase Auth Emulator CI Initialization (`packages/web/src/firebase.ts`, `packages/web/src/App.tsx`, `packages/web/src/firebase.test.ts`)**:
+  - Populated `authDomain` (`<projectId>.firebaseapp.com`) alongside `apiKey`, `appId`, and `projectId` in `getFirebaseApp()` when `packages/web/dist` is built without `VITE_FIREBASE_*` env vars (avoiding `auth/auth-domain-config-required` during `signInWithPopup` in Playwright CI).
+  - Deferred `watchAuthState` and `resolveGoogleRedirectResult` subscription until `configureRuntimeAuthEmulator` completes after `GET /auth/config` loads.
+
+### Added
+- **Production Deployment Guide (`docs/DEPLOY.md`, `README.md`)**:
+  - Added [`docs/DEPLOY.md`](./docs/DEPLOY.md) covering required secrets & build-time `VITE_FIREBASE_*` variables, Firebase production Authorized Domains & service-account setup, `docker compose` / `docker run` recipes (including the opt-in `docker-sandbox` socket warning), reverse-proxy HTTPS / SSE buffering settings, and a post-deploy smoke checklist, linked from `README.md`.
+
+---
+
 ## [1.1.5] - 2026-11-30
 
 ### GitHub Repository URLs & Package Manifest Metadata
