@@ -345,7 +345,7 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     }
   });
 
-  test('3. presses Stop to cancel a slow run and forks/compares NIM branch', async () => {
+  test('3. presses Stop to cancel a slow run and records CANCELLED state', async () => {
     test.skip(!browser, skipReason);
 
     await page.getByRole('combobox', { name: 'Provider override', exact: true }).selectOption('groq');
@@ -356,8 +356,12 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     await expect(stopBtn).toBeVisible({ timeout: 10_000 });
     await stopBtn.click();
     await expect(page.getByTestId('sse-event-feed')).toContainText('[cancelled]', { timeout: 10_000 });
+  });
 
-    // Fork first DAG node onto nim-branch and verify Diff & Cost + Admin tabs
+  test('4. forks onto NIM branch, checks Diff & Cost chart, and edits Admin Settings with audit entry', async () => {
+    test.skip(!browser, skipReason);
+
+    // Fork first DAG node onto nim-branch and run NIM turn
     const firstNode = page.getByTestId(/^dag-node-/).first();
     await firstNode.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /Fork from here/i }).click();
@@ -370,6 +374,9 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     await forkDialog.getByRole('button', { name: /Create Fork Branch/i }).click();
     await expect(forkDialog).toBeHidden({ timeout: 10_000 });
 
+    await expect(page.getByRole('combobox', { name: 'Target branch' })).toHaveValue('nim-branch', {
+      timeout: 10_000,
+    });
     await page.getByRole('combobox', { name: 'Provider override', exact: true }).selectOption('nim');
     await page.getByRole('textbox', { name: 'Agent prompt' }).fill('Double-check with NIM');
     await page.getByTestId('send-prompt-btn').click();
@@ -377,14 +384,39 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
       timeout: 15_000,
     });
 
+    // Switch to Diff & Cost tab and assert branch diff & Groq vs NIM cost comparison chart
     await page.getByTestId('tab-compare').click();
     await expect(page.getByTestId('branch-diff-cost')).toBeVisible();
     await expect(page.getByTestId('branch-diff-columns')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('diff-branch-a')).toContainText('main');
+    await expect(page.getByTestId('diff-branch-b')).toContainText('nim-branch');
+    await expect(page.getByTestId('cost-branch-table')).toContainText('main');
+    await expect(page.getByTestId('cost-branch-table')).toContainText('nim-branch');
+
+    const chartImg = page.getByRole('img', { name: /Provider latency and token comparison chart/i });
+    await expect(chartImg).toBeVisible();
+    await expect(chartImg).toContainText('groq');
+    await expect(chartImg).toContainText('nim');
 
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       await page.screenshot({ path: path.join(screenshotsDir, 'branch-diff-cost.png'), fullPage: false });
-      await page.getByTestId('tab-admin').click();
-      await expect(page.getByTestId('admin-panel')).toBeVisible({ timeout: 10_000 });
+    }
+
+    // Switch to Admin tab -> Settings & Registry -> update Max Steps -> verify settings.update audit entry
+    await page.getByTestId('tab-admin').click();
+    await expect(page.getByTestId('admin-panel')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('admin-tab-settings').click();
+    await expect(page.getByTestId('admin-settings-panel')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('settings-max-steps').fill('12');
+    await page.getByTestId('save-settings-btn').click();
+    await expect(page.getByTestId('admin-panel')).toContainText('Runtime settings saved and audited.', {
+      timeout: 10_000,
+    });
+
+    await page.getByTestId('admin-tab-telemetry').click();
+    await expect(page.getByTestId('admin-panel')).toContainText('settings.update', { timeout: 10_000 });
+
+    if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       await page.screenshot({ path: path.join(screenshotsDir, 'admin-panel.png'), fullPage: false });
     }
 

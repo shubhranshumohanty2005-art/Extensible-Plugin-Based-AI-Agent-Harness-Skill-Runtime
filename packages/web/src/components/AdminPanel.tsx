@@ -65,7 +65,7 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
     setEnabledDraft(map);
   };
 
-  const loadAll = async () => {
+  const loadAll = async (opts?: { preserveStatus?: boolean }) => {
     if (role !== 'admin') return;
     try {
       const [u, a, pl, sk, pr, cfg] = await Promise.all([
@@ -90,7 +90,9 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
         setConfigData(cfg);
         syncDrafts(cfg);
       }
-      setStatusMsg(null);
+      if (!opts?.preserveStatus) {
+        setStatusMsg(null);
+      }
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to load admin telemetry');
     }
@@ -162,7 +164,7 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
       setProviders(res.providers);
       onProvidersChanged?.(res.providers);
       setStatusMsg('Runtime settings saved and audited.');
-      await loadAll();
+      await loadAll({ preserveStatus: true });
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to save runtime settings');
     } finally {
@@ -198,7 +200,14 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
         </button>
       </div>
 
-      {statusMsg && <div className="alert-chip alert-danger">{statusMsg}</div>}
+      {statusMsg && (
+        <div
+          className={`alert-chip ${statusMsg.includes('saved and audited') ? '' : 'alert-danger'}`}
+          data-testid="admin-status-msg"
+        >
+          {statusMsg}
+        </div>
+      )}
 
       {adminSubTab === 'settings' ? (
         <section className="card" data-testid="admin-settings-panel">
