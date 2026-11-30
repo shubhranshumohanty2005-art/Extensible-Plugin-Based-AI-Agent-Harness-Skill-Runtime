@@ -75,7 +75,22 @@ scripts/
 
 ## Quickstart
 
-### 1. Install, Build, and Test
+### 1. Windows One-Click Launcher (`run.bat`) or Manual Install
+
+On Windows, double-click **`run.bat`** or invoke it from Command Prompt / PowerShell (works from any working directory; auto-detects `pnpm`, creates `.env` if missing, installs dependencies and builds only when needed, and enforces `HOST=127.0.0.1` for local Studio/Dev modes):
+
+```powershell
+# Interactive menu (1=Studio, 2=Dev, 3=CLI Demo, 4=Checks, 5=Live Smoke, 6=Emulator E2E, 7=Docker)
+.\run.bat
+
+# Non-interactive modes
+.\run.bat start
+.\run.bat dev
+.\run.bat demo
+.\run.bat check
+```
+
+Or run workspace commands manually:
 
 ```bash
 pnpm install
@@ -278,9 +293,16 @@ Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data
 
 ---
 
-## Windows Commands Reference (`D:\npm-global\pnpm.cmd`)
+## Windows Commands Reference (`run.bat` / `D:\npm-global\pnpm.cmd`)
 
 ```powershell
+# Menu-driven launcher or non-interactive CLI modes
+.\run.bat
+.\run.bat check   # build, typecheck, lint, test, secret-scan
+.\run.bat start   # start built Studio on http://127.0.0.1:3100/
+.\run.bat dev     # launch server + Vite dev UI in two windows
+.\run.bat demo    # run CLI security-audit demo
+
 # Install, build, typecheck, lint, and unit/RTL tests
 D:\npm-global\pnpm.cmd install
 D:\npm-global\pnpm.cmd -r build
