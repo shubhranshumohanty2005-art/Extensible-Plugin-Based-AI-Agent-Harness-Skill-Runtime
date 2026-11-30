@@ -761,6 +761,20 @@ export function App() {
         </div>
       )}
 
+      {actor?.role === 'viewer' && (
+        <div className="dev-bypass-banner" role="status" data-testid="viewer-readonly-banner">
+          <div className="dev-bypass-banner-left">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>
+              Read-only <strong>viewer</strong> role: Run &amp; Create Session are disabled. Grant{' '}
+              <code>admin</code>/<code>user</code> via{' '}
+              <code>pnpm set-role --email {actor.email ?? '<email>'} --role admin</code> (or set{' '}
+              <code>BOOTSTRAP_ADMIN_EMAIL</code> / <code>ALLOW_SELF_SERVE=true</code> in <code>.env</code>), then Sign out and sign back in.
+            </span>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'overview' ? (
         <main className="studio-main-scroll">
           <OverviewPanel onEnterStudio={() => navigate(tabToHash('studio'))} />
@@ -865,6 +879,11 @@ export function App() {
                   className="btn btn-sm btn-primary"
                   onClick={() => void handleCreateSession()}
                   disabled={!actor || actor.role === 'viewer'}
+                  title={
+                    actor?.role === 'viewer'
+                      ? 'Read-only viewer role cannot create sessions'
+                      : 'Create new session'
+                  }
                   aria-label="Create new session"
                 >
                   <Plus size={14} />
@@ -1004,6 +1023,11 @@ export function App() {
                   className="btn btn-primary"
                   onClick={() => void handleSendPrompt()}
                   disabled={!actor || actor.role === 'viewer' || runState.running}
+                  title={
+                    actor?.role === 'viewer'
+                      ? 'Read-only viewer role cannot run prompts'
+                      : 'Send prompt'
+                  }
                   data-testid="send-prompt-btn"
                 >
                   <Send size={14} />

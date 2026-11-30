@@ -635,6 +635,7 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     await waitFor(() => expect(window.location.hash).toBe('#/studio'));
     expect(await screen.findByTestId('actor-email')).toHaveTextContent('alice@example.com');
     expect(screen.getByTestId('actor-role-badge')).toHaveTextContent('user');
+    expect(screen.queryByTestId('viewer-readonly-banner')).toBeNull();
 
     await user.click(screen.getByTestId('signout-btn'));
     await waitFor(() => expect(window.location.hash).toBe('#/'));
@@ -702,5 +703,58 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     await user.click(screen.getByTestId('signout-btn'));
     await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(sessionStorage.getItem('harness_dev_bypass_accepted')).toBeNull();
+  });
+
+  it('displays read-only viewer banner when authenticated user has viewer role', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok', authDisabled: false, providers: [] }), { status: 200 });
+        }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'firebase', googleEnabled: true, projectId: 'proj-1', requireLogin: true }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              uid: 'viewer-1',
+              email: 'viewer@example.com',
+              role: 'viewer',
+              via: 'firebase',
+              scopes: ['*'],
+              dailyTokensUsed: 0,
+              dailyTokenBudget: 100000,
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith('/sessions')) {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    vi.mocked(signInWithGoogle).mockResolvedValueOnce({
+      uid: 'viewer-1',
+      email: 'viewer@example.com',
+      photoURL: null,
+      getIdToken: async () => 'viewer-tok',
+    } as unknown as import('firebase/auth').User);
+
+    window.location.hash = '#/login';
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('google-signin-btn'));
+
+    const banner = await screen.findByTestId('viewer-readonly-banner');
+    expect(banner).toHaveTextContent(/Read-only viewer role/i);
+    expect(screen.getByTestId('send-prompt-btn')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create new session' })).toBeDisabled();
   });
 });
