@@ -253,10 +253,14 @@ export class ModelRouter {
           const retryable = isHttp ? err.isRetryable() : true;
 
           if (attempt + 1 < maxAttempts && retryable && !options?.signal?.aborted) {
+            if (isHttp && err.status === 429 && chain.length > 1) {
+              // Fast failover to another healthy provider instead of stalling behind a TPM cooldown
+              break;
+            }
             const jitter = Math.floor(Math.random() * 50);
             const delayMs =
               isHttp && err.retryAfterMs !== undefined
-                ? Math.min(err.retryAfterMs, 5_000)
+                ? Math.min(err.retryAfterMs + 350, chain.length === 1 ? 12_000 : 5_000)
                 : this.rules.baseBackoffMs * Math.pow(2, attempt) + jitter;
             await sleep(delayMs, options?.signal);
             continue;

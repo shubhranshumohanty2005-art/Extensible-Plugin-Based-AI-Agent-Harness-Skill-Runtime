@@ -438,6 +438,53 @@ export class AgentKernel {
         .filter(Boolean)
         .join('\n\n');
 
+    const finalizeCancelledRun = async (): Promise<AgentRunResult> => {
+      const cancelMsg = lastAssistantText
+        ? `${lastAssistantText}\n\n[Run cancelled by user]`
+        : 'Run cancelled by user.';
+      const cancelNode = this.store.appendNode({
+        sessionId,
+        parentId: headNodeId,
+        type: 'system',
+        payload: { cancelled: true, message: cancelMsg, step: steps },
+        actorUid: actor.uid,
+        branchLabel,
+      });
+      headNodeId = cancelNode.id;
+
+      this.skills.evictAll('subtask_complete');
+      setState('CANCELLED', steps);
+      await this.eventBus.runHook('onSessionEnd', {
+        sessionId,
+        runId,
+        actor,
+        finalText: cancelMsg,
+        steps,
+        totalTokens,
+        state: 'CANCELLED',
+      });
+      this.eventBus.emitEvent({
+        type: 'cancelled',
+        sessionId,
+        runId,
+        timestamp: Date.now(),
+        reason: 'Cancelled by user',
+        step: steps,
+        headNodeId,
+        ...(lastAssistantText ? { partialText: lastAssistantText } : {}),
+      });
+      return {
+        runId,
+        sessionId,
+        state: 'CANCELLED',
+        headNodeId,
+        finalText: cancelMsg,
+        steps,
+        totalTokens,
+        branchLabel,
+      };
+    };
+
     try {
       this.eventBus.emitEvent({
         type: 'session_start',
@@ -516,6 +563,7 @@ export class AgentKernel {
       ];
 
       let budgetWarned = false;
+      let emptyResponseRetries = 0;
       let lastToolSig = '';
       let consecutiveIdentical = 0;
       let noNewInfoSteps = 0;
@@ -779,9 +827,25 @@ export class AgentKernel {
         });
 
         if (afterModelPayload.toolCalls.length === 0) {
+          if (!afterModelPayload.text.trim()) {
+            if (emptyResponseRetries === 0 && steps + 1 < cfg.maxSteps) {
+              emptyResponseRetries += 1;
+              activeMessages.push({
+                role: 'system',
+                content:
+                  'Your previous turn returned no text or tool calls. Provide a clear, concise final answer now summarizing verified findings.',
+              });
+              steps += 1;
+              continue;
+            }
+            finalText = await runForcedSummaryCall('Model returned empty final response.');
+            break;
+          }
+          emptyResponseRetries = 0;
           finalText = afterModelPayload.text;
           break;
         }
+        emptyResponseRetries = 0;
 
         setState('AWAITING_TOOL', steps);
 
@@ -1161,50 +1225,7 @@ export class AgentKernel {
       }
 
       if (terminatedReason === 'cancelled' || request.signal?.aborted) {
-        const cancelMsg = lastAssistantText
-          ? `${lastAssistantText}\n\n[Run cancelled by user]`
-          : 'Run cancelled by user.';
-        const cancelNode = this.store.appendNode({
-          sessionId,
-          parentId: headNodeId,
-          type: 'system',
-          payload: { cancelled: true, message: cancelMsg, step: steps },
-          actorUid: actor.uid,
-          branchLabel,
-        });
-        headNodeId = cancelNode.id;
-
-        this.skills.evictAll('subtask_complete');
-        setState('CANCELLED', steps);
-        await this.eventBus.runHook('onSessionEnd', {
-          sessionId,
-          runId,
-          actor,
-          finalText: cancelMsg,
-          steps,
-          totalTokens,
-          state: 'CANCELLED',
-        });
-        this.eventBus.emitEvent({
-          type: 'cancelled',
-          sessionId,
-          runId,
-          timestamp: Date.now(),
-          reason: 'Cancelled by user',
-          step: steps,
-          headNodeId,
-          ...(lastAssistantText ? { partialText: lastAssistantText } : {}),
-        });
-        return {
-          runId,
-          sessionId,
-          state: 'CANCELLED',
-          headNodeId,
-          finalText: cancelMsg,
-          steps,
-          totalTokens,
-          branchLabel,
-        };
+        return finalizeCancelledRun();
       }
 
       if (!finalText && steps >= cfg.maxSteps) {
@@ -1249,40 +1270,7 @@ export class AgentKernel {
       return { runId, sessionId, state: 'DONE', headNodeId, finalText, steps, totalTokens, branchLabel };
     } catch (err) {
       if (request.signal?.aborted) {
-        const cancelMsg = lastAssistantText
-          ? `${lastAssistantText}\n\n[Run cancelled by user]`
-          : 'Run cancelled by user.';
-        this.skills.evictAll('subtask_complete');
-        setState('CANCELLED', steps);
-        await this.eventBus.runHook('onSessionEnd', {
-          sessionId,
-          runId,
-          actor,
-          finalText: cancelMsg,
-          steps,
-          totalTokens,
-          state: 'CANCELLED',
-        });
-        this.eventBus.emitEvent({
-          type: 'cancelled',
-          sessionId,
-          runId,
-          timestamp: Date.now(),
-          reason: 'Cancelled by user',
-          step: steps,
-          headNodeId,
-          ...(lastAssistantText ? { partialText: lastAssistantText } : {}),
-        });
-        return {
-          runId,
-          sessionId,
-          state: 'CANCELLED',
-          headNodeId,
-          finalText: cancelMsg,
-          steps,
-          totalTokens,
-          branchLabel,
-        };
+        return finalizeCancelledRun();
       }
 
       const error = err instanceof Error ? err : new Error(String(err));

@@ -77,7 +77,7 @@ export const DEFAULT_PROVIDERS_REGISTRY: ProviderRegistryEntry[] = [
     enabled: true,
     baseUrl: 'https://api.groq.com/openai/v1',
     apiKeyEnv: 'GROQ_API_KEY',
-    models: ['openai/gpt-oss-20b'],
+    models: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'],
     roles: ['fast'],
     timeoutMs: 30_000,
     pricing: { inputPer1M: 0.1, outputPer1M: 0.3 },
@@ -89,7 +89,11 @@ export const DEFAULT_PROVIDERS_REGISTRY: ProviderRegistryEntry[] = [
     enabled: true,
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     apiKeyEnv: 'NVIDIA_API_KEY',
-    models: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
+    models: [
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-3.5-bolt-e4b',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    ],
     roles: ['reasoning'],
     timeoutMs: 45_000,
     pricing: { inputPer1M: 0.25, outputPer1M: 0.75 },
@@ -328,18 +332,22 @@ export function loadConfigFromEnv(
   const useMock = parseBool(env.MOCK_PROVIDER, false);
   const envProviders: ProviderRegistryEntry[] = DEFAULT_PROVIDERS_REGISTRY.map((entry) => {
     if (entry.id === 'groq') {
+      const m = env.GROQ_MODEL?.trim();
+      const models = m ? [m, ...entry.models.filter((x) => x !== m)] : [...entry.models];
       return {
         ...entry,
         baseUrl: env.GROQ_BASE_URL?.trim() || entry.baseUrl,
-        models: [env.GROQ_MODEL?.trim() || entry.models[0]!],
+        models,
         timeoutMs: parseStrictInt(env.GROQ_TIMEOUT_MS, entry.timeoutMs),
       };
     }
     if (entry.id === 'nim') {
+      const m = env.NVIDIA_MODEL?.trim();
+      const models = m ? [m, ...entry.models.filter((x) => x !== m)] : [...entry.models];
       return {
         ...entry,
         baseUrl: env.NVIDIA_BASE_URL?.trim() || entry.baseUrl,
-        models: [env.NVIDIA_MODEL?.trim() || entry.models[0]!],
+        models,
         timeoutMs: parseStrictInt(env.NVIDIA_TIMEOUT_MS, entry.timeoutMs),
       };
     }

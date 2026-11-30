@@ -547,6 +547,9 @@ describe('Core Kernel, Router & Streaming Tool Assembly', () => {
     expect(cancelRes.state).toBe('CANCELLED');
     expect(events.some((e) => e.type === 'state_change' && e.state === 'STALLED')).toBe(true);
     expect(events.some((e) => e.type === 'cancelled')).toBe(true);
+    expect(
+      store.getSessionNodes(s1.id).some((n) => n.type === 'system' && n.payload.cancelled === true)
+    ).toBe(true);
 
     // 2. Test previewDiff on approval_required + finish virtual tool
     const events2: RuntimeEvent[] = [];

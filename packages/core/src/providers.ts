@@ -402,7 +402,16 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (!response.ok) {
       clearTimeout(timeoutId);
       const errText = await response.text().catch(() => '');
-      const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+      let retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+      if (retryAfterMs === undefined) {
+        const secMatch = errText.match(/try again in\s+([0-9]+(?:\.[0-9]+)?)s/i);
+        const msMatch = errText.match(/try again in\s+([0-9]+(?:\.[0-9]+)?)ms/i);
+        if (secMatch?.[1]) {
+          retryAfterMs = Math.ceil(Number.parseFloat(secMatch[1]) * 1000);
+        } else if (msMatch?.[1]) {
+          retryAfterMs = Math.ceil(Number.parseFloat(msMatch[1]));
+        }
+      }
       if (response.status === 429) {
         this.rateTracker.markRateLimited(this.name, retryAfterMs ?? 10_000);
       }
@@ -446,7 +455,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
             continue;
           }
 
-          const usage = parsed.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+          const usage = (parsed.usage ??
+            (parsed.x_groq as { usage?: { prompt_tokens?: number; completion_tokens?: number } } | undefined)
+              ?.usage) as { prompt_tokens?: number; completion_tokens?: number } | undefined;
           if (usage && (typeof usage.prompt_tokens === 'number' || typeof usage.completion_tokens === 'number')) {
             yield {
               type: 'usage',
