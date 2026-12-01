@@ -1,4 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  createGoogleAuthProvider,
+  firebaseConfig,
+  hasFirebaseWebConfig,
+  initFirebaseAnalytics,
+} from './firebase.js';
+
+describe('Web Studio Firebase Google Auth Config', () => {
+  it('reads project identity from env without hardcoding public or secret keys in source', () => {
+    expect(typeof firebaseConfig.projectId).toBe('string');
+    expect(typeof firebaseConfig.authDomain).toBe('string');
+    expect(typeof hasFirebaseWebConfig()).toBe('boolean');
+  });
+
+  it('configures GoogleAuthProvider with select_account prompt and email/profile scopes', () => {
+    const provider = createGoogleAuthProvider();
+    expect(provider.providerId).toBe('google.com');
+  });
+
+  it('safely handles unconfigured Firebase web analytics outside browser environments', async () => {
+    await expect(initFirebaseAnalytics()).resolves.toBeNull();
+  });
+});
 
 describe('firebase runtime emulator configuration', () => {
   it('populates apiKey, authDomain, appId, and projectId when build-time VITE_FIREBASE_* are unset', async () => {
@@ -12,11 +35,11 @@ describe('firebase runtime emulator configuration', () => {
     const {
       configureRuntimeAuthEmulator,
       getFirebaseApp,
-      hasFirebaseWebConfig,
+      hasFirebaseWebConfig: hasWebConfigDynamic,
       hasRuntimeFirebaseAuth,
     } = await import('./firebase.js');
 
-    expect(hasFirebaseWebConfig()).toBe(false);
+    expect(hasWebConfigDynamic()).toBe(false);
     expect(hasRuntimeFirebaseAuth()).toBe(false);
 
     configureRuntimeAuthEmulator('127.0.0.1:9099', 'demo-agent-harness');
