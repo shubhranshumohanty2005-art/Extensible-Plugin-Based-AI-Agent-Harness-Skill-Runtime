@@ -414,7 +414,7 @@ pnpm dev:web
 
 ## Changelog, License & Manual QA
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.1.7`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
+See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.1.8`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
 
 1. **Updated live model defaults**: Replaced upstream `404` model IDs with `openai/gpt-oss-20b` (Groq), `nvidia/nemotron-3.5-lightning-30b-a3b` (NIM chat), and `nvidia/nemotron-3.5-embed-1b` (NIM embeddings).
 2. **Windows path-with-spaces spawning fix**: `scripts/smoke-emulator.ts` invokes `process.execPath` directly on `tsx/dist/cli.mjs` (`shell: false`).

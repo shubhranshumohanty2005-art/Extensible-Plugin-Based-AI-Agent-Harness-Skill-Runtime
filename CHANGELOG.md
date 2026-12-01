@@ -2,6 +2,24 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.8] - 2026-12-01
+
+### Restored Auth Test Coverage, Tightened Dependabot Policy, Safe Dependency Upgrades & GHCR Docs
+
+### Added
+- **Firebase Auth Unit Coverage (`packages/web/src/firebase.test.ts`)**:
+  - Restored the 3 original Web Studio Firebase Auth configuration tests (`firebaseConfig`, `createGoogleAuthProvider`, `initFirebaseAnalytics`) alongside the runtime emulator config test (`16/16` web tests, `69/69` total workspace suite).
+- **GHCR Image Documentation (`README.md`, `docs/DEPLOY.md`)**:
+  - Added public `docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:...` and `docker run` deployment examples.
+
+### Changed
+- **Dependabot Policy (`.github/dependabot.yml`)**:
+  - Scoped `workspace-dependencies` npm grouping to `minor` and `patch` updates so major releases open separate PRs; configured `docker` updates to ignore `node` `semver-major` bumps so base images stay on the configured LTS line.
+- **Verified Workspace Dependency Upgrades (`package.json`, `packages/*/package.json`, `pnpm-lock.yaml`)**:
+  - Upgraded `10` individually-verified dependencies from PR `#7`: `@types/node` (`^26.6.11`), `dotenv` (`^18.0.10`), `chokidar` (`^6.0.0`), `@fastify/cors` (`^11.4.3`), `@fastify/rate-limit` (`^11.3.0`), `@types/better-sqlite3` (`^9.6.0`), `vite` (`^8.4.0`), `vitest` (`^5.1.2`), `firebase-admin` (`^14.5.1`), and `typescript` (`^7.0.2`). Left `@vitejs/plugin-react` at `4.3.4` until paired cleanly.
+
+---
+
 ## [1.1.7] - 2026-11-30
 
 ### GHCR Release Automation, Dry-Run Validation & Node 24 Action Updates
