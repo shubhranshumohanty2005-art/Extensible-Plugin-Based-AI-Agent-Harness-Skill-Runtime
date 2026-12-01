@@ -34,7 +34,7 @@
     "@agent-harness/sandbox": "workspace:*",
     "@agent-harness/skills": "workspace:*",
     "@agent-harness/store": "workspace:*",
-    "chokidar": "^4.0.3",
+    "chokidar": "^6.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
