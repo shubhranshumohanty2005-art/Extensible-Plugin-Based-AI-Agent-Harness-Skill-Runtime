@@ -72,10 +72,12 @@ docker compose up -d --build harness-server
 COMPOSE_PROFILES=docker-sandbox docker compose up -d --build harness-server-docker
 ```
 
-### Option B: Standalone `docker build` & `docker run`
+### Option B: Pre-built GHCR Image or Local `docker build` & `docker run`
+
+Pull the published multi-stage container image directly from GHCR:
 
 ```bash
-docker build -t agent-harness:v1.1.6 .
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
 
 docker run -d \
   --name agent-harness \
@@ -88,7 +90,26 @@ docker run -d \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
   --restart unless-stopped \
-  agent-harness:v1.1.6
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
+```
+
+Or build locally from source:
+
+```bash
+docker build -t agent-harness:v1.1.7 .
+
+docker run -d \
+  --name agent-harness \
+  -p 127.0.0.1:3100:3100 \
+  --env-file .env \
+  -e HOST=0.0.0.0 \
+  -e PORT=3100 \
+  -e DB_PATH=/app/data/harness.db \
+  -e AUTH_DISABLED=false \
+  -e SANDBOX_MODE=local \
+  -v harness_data:/app/data \
+  --restart unless-stopped \
+  agent-harness:v1.1.7
 ```
 
 If deploying `packages/web/dist` separately on Firebase Hosting or Cloudflare Pages, set `CORS_ORIGINS` on the API container to that exact `https://` origin.

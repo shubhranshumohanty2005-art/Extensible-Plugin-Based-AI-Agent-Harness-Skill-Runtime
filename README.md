@@ -328,7 +328,23 @@ See [`docs/DEPLOY.md`](./docs/DEPLOY.md) for the complete production environment
 - **Firebase Hosting / Cloudflare Pages**: Build via `pnpm --filter @agent-harness/web build` and deploy `packages/web/dist`. Set `CORS_ORIGINS` on the API server to your hosting origin.
 - **Bundled with Fastify**: Fastify automatically serves `packages/web/dist` on `/` and `/assets/*` with dynamic same-origin CORS support.
 
-### API Server (`Dockerfile` & `docker-compose.yml`)
+### API Server (Pre-built GHCR Image, `Dockerfile` & `docker-compose.yml`)
+```bash
+# Pre-built public image from GitHub Container Registry
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
+
+docker run -d \
+  --name agent-harness \
+  -p 127.0.0.1:3100:3100 \
+  --env-file .env \
+  -e HOST=0.0.0.0 \
+  -e DB_PATH=/app/data/harness.db \
+  -e AUTH_DISABLED=false \
+  -e SANDBOX_MODE=local \
+  -v harness_data:/app/data \
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
+```
+
 ```powershell
 # Default hardened deployment (no host Docker socket mounted, SANDBOX_MODE=local)
 docker compose up --build
