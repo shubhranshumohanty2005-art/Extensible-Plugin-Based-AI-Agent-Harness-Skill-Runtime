@@ -412,6 +412,13 @@ pnpm dev:web
 
 ---
 
+## Known advisories
+
+- **`pnpm audit` / `pnpm audit --prod`**: `0` known vulnerabilities.
+- **Transitive deprecation warning (`node-domexception@1.0.0`)**: Pulled transitively by `firebase-admin@14.5.1` -> `@google-cloud/storage` / `google-auth-library` -> `gaxios` / `teeny-request` -> `node-fetch@3.3.2` -> `fetch-blob@3.2.0` / `formdata-polyfill@4.0.10`. It carries no security advisory (deprecated solely because Node 17+ provides global `DOMException`), and is kept without an artificial `pnpm.overrides` replacement so `fetch-blob` module resolution remains intact until upstream migrates to native `fetch`.
+
+---
+
 ## Changelog, License & Manual QA
 
 See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.1.9`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
