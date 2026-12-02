@@ -23,10 +23,12 @@ COPY samples samples
 COPY docs/screenshots/studio-dag.png docs/screenshots/studio-dag.png
 COPY harness.config.ts ./
 
-RUN pnpm -r build
+RUN pnpm -r build && CI=true pnpm prune --prod
 
 FROM node:22-alpine AS runtime
-RUN apk add --no-cache git
+RUN apk upgrade --no-cache \
+    && apk add --no-cache git \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
 
 ENV NODE_ENV=production \
