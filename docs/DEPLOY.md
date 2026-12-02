@@ -151,3 +151,22 @@ Run these checks right after rollout:
    - Open `https://your-domain.example/#/login` in a browser -> verify **Sign in with Google** completes cleanly against your authorized domain.
    - Create a **Sample project** session -> submit a short prompt (`Audit src/ for SQL injection`) -> confirm SSE tokens stream onto the DAG canvas and complete with persisted nodes.
    - Restart the container (`docker compose restart harness-server`) and reload the page to verify SQLite DAG state persisted on `/app/data`.
+
+---
+
+## 6. Verify the Image
+
+Release container images pushed to GHCR by [`.github/workflows/release.yml`](../.github/workflows/release.yml) are scanned before push with Trivy (`HIGH,CRITICAL`, `--ignore-unfixed`) and published with embedded Docker Buildx SLSA provenance (`provenance: true`) and SPDX SBOM (`sbom: true`) OCI attestations.
+
+Inspect the manifest index and attestation records for any published tag:
+
+```bash
+# Show multi-platform index entries, SLSA provenance, and SPDX SBOM attestation digests
+docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+
+# Inspect raw OCI manifest / attestation descriptors
+docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+```
+
+> [!NOTE]
+> The release workflow attaches attestations directly as OCI image index manifests via `docker/build-push-action` (`provenance: true`, `sbom: true`) rather than GitHub Artifact Attestations (`actions/attest-build-provenance`), so use `docker buildx imagetools inspect` rather than `gh attestation verify` to inspect them.

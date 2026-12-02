@@ -81,6 +81,7 @@ Skills live in `skills/<skill-name>/SKILL.md` and use progressive on-demand load
 
 ## Pull Request Checklist
 
+- [ ] Lockfile & manifests are in sync and clean (`pnpm install --frozen-lockfile` and `git diff --exit-code -- pnpm-lock.yaml package.json "packages/*/package.json"`, enforced by `./run.sh check` / `.\run.bat check`, CI, and Release)
 - [ ] `pnpm -r build` and `pnpm -r typecheck` pass cleanly
 - [ ] `pnpm -r test` passes with no relaxed assertions
 - [ ] `pnpm run secret-scan` and `pnpm audit --prod --audit-level=high` pass (or run `./run.sh check` / `.\run.bat check`)
