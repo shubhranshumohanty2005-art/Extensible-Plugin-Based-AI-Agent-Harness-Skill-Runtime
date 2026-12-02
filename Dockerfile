@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM node:22-alpine AS base
 RUN apk add --no-cache python3 make g++ git
-RUN npm install -g pnpm@12.23.0
+RUN npm install -g pnpm@12.25.1
 WORKDIR /app
 
 FROM base AS build

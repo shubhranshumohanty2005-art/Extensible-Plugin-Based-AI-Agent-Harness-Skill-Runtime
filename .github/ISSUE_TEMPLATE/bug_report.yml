@@ -46,7 +46,7 @@ body:
       placeholder: |
         - OS: Ubuntu 24.04 / macOS / Windows 11
         - Node: v22.x
-        - pnpm: 12.23.0
+        - pnpm: 12.25.1
         - Docker: running / unavailable
     validations:
       required: true
