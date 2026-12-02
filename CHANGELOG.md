@@ -2,6 +2,20 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.9] - 2026-12-02
+
+### Vite 8 React Plugin Upgrade, Clean Audit & Documentation Sync
+
+### Changed
+- **`@vitejs/plugin-react` (`packages/web/package.json`, `pnpm-lock.yaml`)**:
+  - Upgraded `@vitejs/plugin-react` from `4.3.4` to `6.3.0` alongside `vite@8.4.0`, removing peer dependency warnings, `vite:react-babel` esbuild deprecation warnings, and 38 obsolete Babel/transitive dev dependencies.
+- **Documentation Consistency (`README.md`, `docs/DEPLOY.md`)**:
+  - Updated documented Vitest workspace test counts (`69/69`: `store` 6, `auth` 4, `web` 16, `sandbox` 14, `skills` 5, `core` 14, `server` 10) and GHCR/Docker image tags.
+- **Dependency Health**:
+  - Confirmed `0` vulnerabilities across both full `pnpm audit` (prod + dev) and `pnpm audit --prod`.
+
+---
+
 ## [1.1.8] - 2026-12-01
 
 ### Restored Auth Test Coverage, Tightened Dependabot Policy, Safe Dependency Upgrades & GHCR Docs
