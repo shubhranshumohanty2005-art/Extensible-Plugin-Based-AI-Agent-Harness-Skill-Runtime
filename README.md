@@ -84,7 +84,7 @@ scripts/
 
 Requires **Node.js >= 22.0.0** (Node `22` LTS is tested in CI and Docker; matching `engines.node` in `package.json`), **pnpm `12.23.0`** (`>= 12.0.0`, declared via `packageManager` in `package.json`), and optionally **Docker Desktop / Docker Engine** (for hardened container tests and sandboxing):
 
-> **Linux & Docker-in-Docker Note**: Running `./run.sh check` on a Linux host (including GitHub Actions `ubuntu-latest`) or inside `node:22-bookworm` with `-v /var/run/docker.sock:/var/run/docker.sock`, `docker.io` CLI, and a host-shared `-v /tmp/harness-dind:/tmp/harness-dind -e TMPDIR=/tmp/harness-dind` passes all **68/68** tests with `REQUIRE_DOCKER=1` and zero skips (`DockerExecutor` sets world-readable traversal permissions on POSIX CoW copies so UID `65534:65534` can execute workspace tests). Running inside an isolated container *without* `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests.
+> **Linux & Docker-in-Docker Note**: Running `./run.sh check` on a Linux host (including GitHub Actions `ubuntu-latest`) or inside `node:22-bookworm` with `-v /var/run/docker.sock:/var/run/docker.sock`, `docker.io` CLI, and a host-shared `-v /tmp/harness-dind:/tmp/harness-dind -e TMPDIR=/tmp/harness-dind` passes all **69/69** Vitest tests (`store` 6, `auth` 4, `web` 16, `sandbox` 14, `skills` 5, `core` 14, `server` 10) with `REQUIRE_DOCKER=1` and zero skips (`DockerExecutor` sets world-readable traversal permissions on POSIX CoW copies so UID `65534:65534` can execute workspace tests). Running inside an isolated container *without* `/var/run/docker.sock` sets `DOCKER_AVAILABLE=0`, falls back to `LocalExecutor`, and skips live container tests.
 
 ```bash
 git clone https://github.com/shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime.git agent-harness
@@ -331,7 +331,7 @@ See [`docs/DEPLOY.md`](./docs/DEPLOY.md) for the complete production environment
 ### API Server (Pre-built GHCR Image, `Dockerfile` & `docker-compose.yml`)
 ```bash
 # Pre-built public image from GitHub Container Registry
-docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.8
 
 docker run -d \
   --name agent-harness \
@@ -342,7 +342,7 @@ docker run -d \
   -e AUTH_DISABLED=false \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
-  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.7
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.8
 ```
 
 ```powershell
