@@ -12,3 +12,6 @@ allowBuilds:
   "@firebase/util": true
   cpu-features: false
   ssh2: false
+
+minimumReleaseAgeExclude:
+  - lucide-react@1.86.0
