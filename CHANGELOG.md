@@ -2,6 +2,22 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.11] - 2026-12-02
+
+### Lockfile Drift Guard, Container Supply-Chain Hardening & Image Attestations
+
+### Added
+- **Lockfile & Manifest Drift Guard (`run.bat`, `run.sh`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `CONTRIBUTING.md`)**:
+  - Enforced `pnpm install --frozen-lockfile` and `git diff --exit-code -- pnpm-lock.yaml package.json "packages/*/package.json"` across local checks and CI/Release pipelines to catch unstaged or out-of-sync manifests before push or tag.
+- **Container Vulnerability Gate & Attestations (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `docs/DEPLOY.md`)**:
+  - Added `aquasecurity/trivy-action` (`CRITICAL,HIGH`, `--ignore-unfixed`) pre-push scanning in CI and Release, enabled Buildx SLSA provenance (`provenance: true`) and SPDX SBOM (`sbom: true`) OCI attestations on GHCR releases, and documented `docker buildx imagetools inspect` verification steps.
+
+### Changed
+- **Runtime Container Hardening (`Dockerfile`)**:
+  - Pruned devDependencies after build (`CI=true pnpm prune --prod`), upgraded Alpine OS runtime packages (`apk upgrade --no-cache`), and removed unused bundled `npm`/`corepack` from the runtime image (`0` HIGH/CRITICAL Trivy findings).
+
+---
+
 ## [1.1.10] - 2026-12-02
 
 ### Minor Tooling Upgrades, Governance & Transitive Deprecation Documentation

@@ -77,7 +77,7 @@ COMPOSE_PROFILES=docker-sandbox docker compose up -d --build harness-server-dock
 Pull the published multi-stage container image directly from GHCR:
 
 ```bash
-docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 
 docker run -d \
   --name agent-harness \
@@ -90,13 +90,13 @@ docker run -d \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
   --restart unless-stopped \
-  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 ```
 
 Or build locally from source:
 
 ```bash
-docker build -t agent-harness:v1.1.10 .
+docker build -t agent-harness:v1.1.11 .
 
 docker run -d \
   --name agent-harness \
@@ -109,7 +109,7 @@ docker run -d \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
   --restart unless-stopped \
-  agent-harness:v1.1.10
+  agent-harness:v1.1.11
 ```
 
 If deploying `packages/web/dist` separately on Firebase Hosting or Cloudflare Pages, set `CORS_ORIGINS` on the API container to that exact `https://` origin.
@@ -162,10 +162,10 @@ Inspect the manifest index and attestation records for any published tag:
 
 ```bash
 # Show multi-platform index entries, SLSA provenance, and SPDX SBOM attestation digests
-docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 
 # Inspect raw OCI manifest / attestation descriptors
-docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.10
+docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 ```
 
 > [!NOTE]
