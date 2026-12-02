@@ -2,6 +2,20 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.10] - 2026-12-02
+
+### Minor Tooling Upgrades, Governance & Transitive Deprecation Documentation
+
+### Changed
+- **Tooling & UI Minor Updates (`package.json`, `packages/web/package.json`, `pnpm-workspace.yaml`, `Dockerfile`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `README.md`)**:
+  - Updated `lucide-react` from `^1.83.0` to `^1.86.0` (with `minimumReleaseAgeExclude` entry in `pnpm-workspace.yaml`) and `pnpm` from `12.23.0` to `12.25.1`.
+
+### Added
+- **Governance & Known Advisories (`.github/CODEOWNERS`, `README.md`, `docs/DEPLOY.md`)**:
+  - Added `.github/CODEOWNERS` (`* @shubhranshumohanty2005-art`), documented the zero-CVE `node-domexception@1.0.0` transitive deprecation under `Known advisories`, and updated GHCR `v1.1.10` image references.
+
+---
+
 ## [1.1.9] - 2026-12-02
 
 ### Vite 8 React Plugin Upgrade, Clean Audit & Documentation Sync
