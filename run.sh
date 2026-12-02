@@ -326,7 +326,17 @@ mode_demo() {
 }
 
 mode_check() {
-  ensure_deps
+  echo "[check] Verifying lockfile and manifest sync..."
+  if ! run_pnpm install --frozen-lockfile; then
+    echo "[ERROR] Lockfile out of sync or frozen-lockfile install failed. Run 'pnpm install' and commit updated pnpm-lock.yaml." >&2
+    return 1
+  fi
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if ! git diff --exit-code -- pnpm-lock.yaml package.json packages/*/package.json; then
+      echo "[ERROR] Uncommitted changes detected in pnpm-lock.yaml or package.json. Stage or revert them before running check." >&2
+      return 1
+    fi
+  fi
   echo "[check] Running build..."
   run_pnpm -r build
   echo "[check] Running typecheck..."

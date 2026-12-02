@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify no lockfile or manifest drift
+        run: git diff --exit-code -- pnpm-lock.yaml package.json packages/*/package.json
+
       - name: Run repository secret scan
         run: pnpm run secret-scan
 
@@ -93,6 +96,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Verify no lockfile or manifest drift
+        run: git diff --exit-code -- pnpm-lock.yaml package.json packages/*/package.json
 
       - name: Install Playwright Chromium browser
         run: pnpm --filter @agent-harness/web exec playwright install --with-deps chromium

@@ -459,8 +459,19 @@ call :run_pnpm demo
 exit /b !ERRORLEVEL!
 
 :mode_check
-call :ensure_deps
-if errorlevel 1 exit /b !ERRORLEVEL!
+echo [check] Verifying lockfile and manifest sync...
+call :run_pnpm install --frozen-lockfile
+if errorlevel 1 (
+  echo [ERROR] Lockfile out of sync or frozen-lockfile install failed. Run "pnpm install" and commit updated pnpm-lock.yaml.
+  exit /b 1
+)
+if exist ".git" (
+  git diff --exit-code -- pnpm-lock.yaml package.json "packages/*/package.json"
+  if errorlevel 1 (
+    echo [ERROR] Uncommitted changes detected in pnpm-lock.yaml or package.json. Stage or revert them before running check.
+    exit /b 1
+  )
+)
 echo [check] Running build...
 call :run_pnpm -r build
 if errorlevel 1 exit /b !ERRORLEVEL!
