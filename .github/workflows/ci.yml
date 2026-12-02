@@ -65,6 +65,15 @@ jobs:
       - name: Docker build & container boot probe
         run: ./run.sh docker probe
 
+      - name: Scan Docker image for HIGH/CRITICAL CVEs (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: agent-harness:local
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
   live-smoke-and-e2e:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
