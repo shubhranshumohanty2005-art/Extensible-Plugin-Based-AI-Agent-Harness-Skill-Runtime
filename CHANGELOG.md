@@ -2,6 +2,24 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.2.0] - 2026-12-03
+
+### Scheduled Auto Fetch, Automatic Model Failover/Upgrade & Dependency Automation
+
+### Added
+- **In-Process Auto Fetch Scheduler & Model Lifecycle Manager (`packages/server/src/cron.ts`, `packages/server/src/model-manager.ts`, `packages/server/src/auto-update.ts`)**:
+  - 5-field cron scheduler with IANA timezone evaluation (`AUTO_UPDATE_CRON="0 3 * * *"`, `AUTO_UPDATE_TZ="Asia/Kolkata"`), optional midnight-wrapping quiet hours (`AUTO_UPDATE_QUIET_START` / `AUTO_UPDATE_QUIET_END`), jitter, overlap lock, and exponential backoff; **disabled by default (`AUTO_UPDATE_ENABLED=false`)**.
+  - Refreshes `/models` catalogs for Groq, NVIDIA NIM, and configured OpenAI-compatible providers (`OpenAICompatibleProvider.listModelCatalog`), executes capped lightweight `probe_ping` tool-calling checks, re-scans local `./plugins` and `./skills`, and checks GitHub Releases with ETag (`200` / `304`) and rate-limit caching without ever self-updating application binaries.
+  - Supports `AUTO_MODEL_UPGRADE=off | failover-only | auto-upgrade` (default `failover-only`): switches away immediately when a default leaves `/models` or fails repeated probes, recovers transparently once on request-time `model_not_found` / decommissioned errors (`ModelRouterHooks`), promotes higher-scoring models only after consecutive passing ticks + margin, and auto-rolls back on elevated trial error rates while leaving `MOCK_PROVIDER` and routing rules untouched.
+- **Persistence, API & Studio Admin Controls (`packages/store`, `packages/server`, `packages/web`)**:
+  - Added SQLite tables (`provider_model_states`, `auto_update_runs`, `auto_update_meta`), admin routes (`GET /admin/auto-update/status`, `POST /admin/auto-update/run`, `POST /admin/models/rollback`), live `PATCH /admin/settings` schedule/mode reconfiguration, and Studio Admin panel banners, status card, manual run button, and one-click model rollback.
+- **GitHub Actions Scheduled Dependency Workflows (`.github/workflows/auto-update.yml`, `.github/workflows/dependabot-auto-merge.yml`)**:
+  - Weekly cron + `workflow_dispatch` runner for minor/patch PRs via SHA-pinned `peter-evans/create-pull-request`, plus SHA-pinned Dependabot auto-merge for green patch/minor PRs (`gh pr merge --auto --squash`, majors excluded).
+- **Documentation (`docs/AUTO-UPDATE.md`, `.env.example`, `README.md`, `docs/DEPLOY.md`, `docs/PRODUCTION-CHECKLIST.md`)**:
+  - Documented scheduler configuration, cron examples, scoring/guardrails, rollback, GitHub Actions PR permission prerequisite, and manual GHCR container upgrades.
+
+---
+
 ## [1.1.13] - 2026-12-03
 
 ### Production Readiness Documentation & Dependency Security Patch

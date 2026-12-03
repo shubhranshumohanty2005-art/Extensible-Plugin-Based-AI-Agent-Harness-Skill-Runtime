@@ -77,7 +77,7 @@ COMPOSE_PROFILES=docker-sandbox docker compose up -d --build harness-server-dock
 Pull the published multi-stage container image directly from GHCR:
 
 ```bash
-docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
 
 docker run -d \
   --name agent-harness \
@@ -90,13 +90,13 @@ docker run -d \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
   --restart unless-stopped \
-  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
 ```
 
 Or build locally from source:
 
 ```bash
-docker build -t agent-harness:v1.1.13 .
+docker build -t agent-harness:v1.2.0 .
 
 docker run -d \
   --name agent-harness \
@@ -109,7 +109,7 @@ docker run -d \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
   --restart unless-stopped \
-  agent-harness:v1.1.13
+  agent-harness:v1.2.0
 ```
 
 If deploying `packages/web/dist` separately on Firebase Hosting or Cloudflare Pages, set `CORS_ORIGINS` on the API container to that exact `https://` origin.
@@ -162,13 +162,13 @@ Verify cryptographic build provenance and inspect the OCI manifest index and SBO
 
 ```bash
 # Verify GitHub Artifact Attestation / Sigstore provenance against the OCI registry
-gh attestation verify oci://ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13 --owner shubhranshumohanty2005-art
+gh attestation verify oci://ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0 --owner shubhranshumohanty2005-art
 
 # Show multi-platform index entries, SLSA provenance, and SPDX SBOM attestation digests
-docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13
+docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
 
 # Inspect raw OCI manifest / attestation descriptors
-docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13
+docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
 ```
 
 ---
