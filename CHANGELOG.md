@@ -2,6 +2,18 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.12] - 2026-12-03
+
+### GitHub Artifact Attestations & Scheduled GHCR Image Re-Scanning
+
+### Added
+- **GitHub Artifact Attestations (`.github/workflows/release.yml`, `docs/DEPLOY.md`)**:
+  - Attached `actions/attest-build-provenance` (`push-to-registry: true`) on non-dry-run GHCR releases using the pushed image digest and least-privilege `id-token: write` / `attestations: write` job permissions, and documented `gh attestation verify` usage.
+- **Weekly Scheduled GHCR Image Scan (`.github/workflows/image-scan.yml`, `README.md`)**:
+  - Added weekly Monday cron plus `workflow_dispatch` workflow to anonymously pull `:latest`, generate & upload Trivy SARIF to GitHub Code Scanning, and gate on fixable `HIGH`/`CRITICAL` CVEs.
+
+---
+
 ## [1.1.11] - 2026-12-02
 
 ### Lockfile Drift Guard, Container Supply-Chain Hardening & Image Attestations
