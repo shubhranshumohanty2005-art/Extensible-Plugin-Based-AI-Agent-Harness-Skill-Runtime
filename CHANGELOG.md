@@ -2,6 +2,20 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.1.13] - 2026-12-03
+
+### Production Readiness Documentation & Dependency Security Patch
+
+### Added
+- **Production Readiness Checklist (`docs/PRODUCTION-CHECKLIST.md`, `docs/DEPLOY.md`, `README.md`)**:
+  - Documented required environment variables and safe production defaults (`AUTH_DISABLED=false`, `CORS_ORIGINS`, Fastify rate limits, token/step budgets), persistent volume mounts (`/app/data`, `/app/workspaces`), SQLite/workspace backup & restore commands, `/health` & `/admin/audit*` operational endpoints, Caddy & nginx HTTPS/SSE configs, Firebase Authorized domains setup, and GHCR tag rollback procedures.
+
+### Fixed
+- **Transitive Security Override (`pnpm-workspace.yaml`, `pnpm-lock.yaml`)**:
+  - Pinned `websocket-driver` to `>=0.8.2` (`0.8.3` resolved) to remediate `GHSA-j7r2-xppq-m353` (high severity memory exhaustion).
+
+---
+
 ## [1.1.12] - 2026-12-03
 
 ### GitHub Artifact Attestations & Scheduled GHCR Image Re-Scanning
