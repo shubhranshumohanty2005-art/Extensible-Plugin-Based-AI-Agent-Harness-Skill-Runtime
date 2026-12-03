@@ -1,5 +1,10 @@
 import { EventBus } from './event-bus.js';
-import { ProviderHttpError, ProviderRateTracker, ToolCallAssembler } from './providers.js';
+import {
+  isModelNotFoundError,
+  ProviderHttpError,
+  ProviderRateTracker,
+  ToolCallAssembler,
+} from './providers.js';
 import type {
   ChatMessage,
   McpToolDefinition,
@@ -79,17 +84,29 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export interface ModelRouterHooks {
+  onModelNotFound?: (
+    providerName: string,
+    failedModel: string,
+    error: Error
+  ) => Promise<string | null> | string | null;
+  onChatSuccess?: (providerName: string, model: string, latencyMs: number) => void;
+  onChatError?: (providerName: string, model: string, error: Error) => void;
+}
+
 export class ModelRouter {
   private readonly providers = new Map<string, ModelProvider>();
   private readonly rules: ModelRoutingRules;
   private readonly rateTracker: ProviderRateTracker;
   private readonly eventBus?: EventBus;
+  private hooks: ModelRouterHooks;
 
   constructor(options: {
     providers: ModelProvider[];
     rules?: Partial<ModelRoutingRules>;
     rateTracker?: ProviderRateTracker;
     eventBus?: EventBus;
+    hooks?: ModelRouterHooks;
   }) {
     for (const p of options.providers) {
       this.providers.set(p.name, p);
@@ -97,6 +114,11 @@ export class ModelRouter {
     this.rules = { ...DEFAULT_RULES, ...options.rules };
     this.rateTracker = options.rateTracker ?? new ProviderRateTracker();
     this.eventBus = options.eventBus;
+    this.hooks = options.hooks ?? {};
+  }
+
+  setHooks(hooks: ModelRouterHooks): void {
+    this.hooks = hooks;
   }
 
   updateRules(patch: Partial<ModelRoutingRules>): void {
@@ -195,10 +217,12 @@ export class ModelRouter {
 
     for (const candidate of chain) {
       const provider = candidate.provider;
-      const model =
+      let activeModel =
         routingCtx.preferredModel && provider.name === routingCtx.preferredProvider
           ? routingCtx.preferredModel
           : provider.defaultModel;
+      let routeReason = candidate.reason;
+      let retriedModelFailover = false;
 
       const maxAttempts = this.rules.maxRetriesPerProvider + 1;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -213,8 +237,8 @@ export class ModelRouter {
           runId: routingCtx.runId,
           timestamp: startedAt,
           provider: provider.name,
-          model,
-          reason: candidate.reason,
+          model: activeModel,
+          reason: routeReason,
           ...(firstFailedProvider ? { fallbackFrom: firstFailedProvider } : {}),
         });
 
@@ -224,7 +248,7 @@ export class ModelRouter {
           let tokensOut = 0;
           const assembler = new ToolCallAssembler();
 
-          for await (const chunk of provider.chat(messages, tools, { ...options, model })) {
+          for await (const chunk of provider.chat(messages, tools, { ...options, model: activeModel })) {
             if (chunk.type === 'text_delta') {
               text += chunk.text;
               options?.onTextDelta?.(chunk.text);
@@ -236,19 +260,38 @@ export class ModelRouter {
             }
           }
 
+          const latencyMs = Date.now() - startedAt;
+          this.hooks.onChatSuccess?.(provider.name, activeModel, latencyMs);
+
           return {
             provider: provider.name,
-            model,
-            reason: candidate.reason,
+            model: activeModel,
+            reason: routeReason,
             fallbackFrom: firstFailedProvider,
             text,
             toolCalls: assembler.finalize(),
             tokensIn,
             tokensOut,
-            latencyMs: Date.now() - startedAt,
+            latencyMs,
           };
         } catch (err) {
           lastError = err instanceof Error ? err : new Error(String(err));
+          if (!options?.signal?.aborted) {
+            this.hooks.onChatError?.(provider.name, activeModel, lastError);
+          }
+
+          if (!retriedModelFailover && isModelNotFoundError(err) && !options?.signal?.aborted) {
+            const replacement = await this.hooks.onModelNotFound?.(provider.name, activeModel, lastError);
+            if (replacement && replacement !== activeModel) {
+              retriedModelFailover = true;
+              const failedModel = activeModel;
+              activeModel = replacement;
+              routeReason = `model failover from retired ${failedModel}`;
+              attempt -= 1;
+              continue;
+            }
+          }
+
           const isHttp = err instanceof ProviderHttpError;
           const retryable = isHttp ? err.isRetryable() : true;
 

@@ -328,6 +328,17 @@ export interface MaskedHarnessConfigDto {
   agent: {
     systemPrompt: string;
   };
+  audit?: {
+    retentionDays: number;
+  };
+  autoUpdate?: {
+    enabled: boolean;
+    cron: string;
+    timezone: string;
+    quietHoursStart?: string;
+    quietHoursEnd?: string;
+    modelUpgradeMode: 'off' | 'failover-only' | 'auto-upgrade';
+  };
   workspace: {
     workspacesDir: string;
     allowedParents: string[];
@@ -335,10 +346,71 @@ export interface MaskedHarnessConfigDto {
   };
 }
 
+export interface ModelProbeResultDto {
+  model: string;
+  passed: boolean;
+  validToolCall: boolean;
+  latencyMs: number;
+  score?: number;
+  error?: string;
+  timestamp: number;
+}
+
+export interface ProviderModelStateDto {
+  providerId: string;
+  currentModel: string;
+  previousModel: string | null;
+  candidateModel: string | null;
+  candidateStreak: number;
+  verifiedModels: string[];
+  probeHistory: ModelProbeResultDto[];
+  lastProbedAt: number | null;
+  warningBanner: string | null;
+  liveSuccesses: number;
+  liveErrors: number;
+  consecutiveDefaultFailures: number;
+  updatedAt: number;
+}
+
+export interface AutoUpdateStatusDto {
+  enabled: boolean;
+  schedule: {
+    cron: string;
+    timezone: string;
+    quietHoursStart: string | null;
+    quietHoursEnd: string | null;
+    nextRunAt: number | null;
+    lastRunAt: number | null;
+    isRunning: boolean;
+    backoffMs: number;
+    consecutiveFailures: number;
+  };
+  mode: 'off' | 'failover-only' | 'auto-upgrade';
+  appVersion: {
+    currentVersion: string;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    releaseUrl: string | null;
+    releaseName?: string | null;
+    checkedAt: number | null;
+  };
+  providers: ProviderModelStateDto[];
+  history: Array<{
+    id: string;
+    trigger: 'schedule' | 'manual';
+    startedAt: number;
+    finishedAt: number | null;
+    status: 'running' | 'success' | 'skipped' | 'error';
+    summary: Record<string, unknown>;
+    error: string | null;
+  }>;
+}
+
 export interface RuntimeSettingsPatchDto {
   limits?: Partial<MaskedHarnessConfigDto['limits']>;
   routing?: Partial<MaskedHarnessConfigDto['routing']>;
   agent?: Partial<MaskedHarnessConfigDto['agent']>;
+  autoUpdate?: Partial<NonNullable<MaskedHarnessConfigDto['autoUpdate']>>;
   enabledProviders?: Record<string, boolean>;
   defaultModels?: Record<string, string>;
 }

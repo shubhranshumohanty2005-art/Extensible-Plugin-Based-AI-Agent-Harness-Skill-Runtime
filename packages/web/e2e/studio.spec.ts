@@ -402,11 +402,15 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
       await page.screenshot({ path: path.join(screenshotsDir, 'branch-diff-cost.png'), fullPage: false });
     }
 
-    // Switch to Admin tab -> Settings & Registry -> update Max Steps -> verify settings.update audit entry
+    // Switch to Admin tab -> check Auto Fetch & Model Management -> Settings & Registry -> toggle Auto-Update & update Max Steps -> verify audit entry
     await page.getByTestId('tab-admin').click();
     await expect(page.getByTestId('admin-panel')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('auto-update-card')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('model-state-groq')).toBeVisible();
     await page.getByTestId('admin-tab-settings').click();
     await expect(page.getByTestId('admin-settings-panel')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('settings-auto-update-enabled').check();
+    await page.getByTestId('settings-auto-model-upgrade').selectOption('auto-upgrade');
     await page.getByTestId('settings-max-steps').fill('12');
     await page.getByTestId('save-settings-btn').click();
     await expect(page.getByTestId('admin-panel')).toContainText('Runtime settings saved and audited.', {
@@ -414,6 +418,8 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     });
 
     await page.getByTestId('admin-tab-telemetry').click();
+    await expect(page.getByTestId('auto-update-card')).toContainText('Scheduler: ON', { timeout: 10_000 });
+    await expect(page.getByTestId('auto-update-card')).toContainText('auto-upgrade');
     await expect(page.getByTestId('admin-panel')).toContainText('settings.update', { timeout: 10_000 });
 
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {

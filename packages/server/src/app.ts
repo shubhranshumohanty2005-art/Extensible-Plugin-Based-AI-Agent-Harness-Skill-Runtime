@@ -38,6 +38,7 @@ import {
   NameParamSchema,
   PostMessageSchema,
   ReplaySessionSchema,
+  RollbackModelSchema,
   RunParamSchema,
   RuntimeSettingsPatchSchema,
   TreeQuerySchema,
@@ -48,6 +49,8 @@ import {
   maskHarnessConfig,
   type ServerRuntimeConfig,
 } from './config.js';
+import { AutoUpdateCoordinator } from './auto-update.js';
+import { ModelManager } from './model-manager.js';
 import {
   listWorkspaceFiles,
   readWorkspaceFilePreview,
@@ -62,6 +65,10 @@ export interface BuildServerOptions {
   executor?: Executor;
   enablePluginWatcher?: boolean;
   discoverModelsOnStartup?: boolean;
+  autoUpdateFetchFn?: typeof fetch;
+  autoUpdateNow?: () => number;
+  autoUpdateJitterMaxMs?: number;
+  startAutoUpdateScheduler?: boolean;
 }
 
 export interface ProviderDiscoveryInfo {
@@ -77,10 +84,31 @@ export interface HarnessApp {
   kernel: AgentKernel;
   pluginManager: PluginManager;
   skillManager: SkillManager;
+  modelManager: ModelManager;
+  autoUpdateCoordinator: AutoUpdateCoordinator;
   eventBus: EventBus;
   config: ServerRuntimeConfig;
   refreshProviderModels: () => Promise<void>;
   close: () => Promise<void>;
+}
+
+function readPackageVersion(): string {
+  const candidates = [
+    path.resolve(fileURLToPath(new URL('../../../package.json', import.meta.url))),
+    path.resolve(fileURLToPath(new URL('../../package.json', import.meta.url))),
+  ];
+  for (const p of candidates) {
+    if (!existsSync(p)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(p, 'utf8')) as { version?: unknown };
+      if (typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // Ignore parse error and check fallback
+    }
+  }
+  return '0.0.0';
 }
 
 const MAX_BUFFERED_EVENTS_PER_SESSION = 500;
@@ -309,11 +337,63 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     );
   }
 
+  const modelManager = new ModelManager({
+    store,
+    providers: providerList,
+    rateTracker,
+    redact: (m) => redactor.redactString(m),
+    callbacks: {
+      getConfig: () => config,
+      now: options?.autoUpdateNow,
+      onDefaultModelChanged: (providerId, newModel, actorUid) => {
+        const currentRuntime = store.getRuntimeSettings();
+        const existingModels =
+          currentRuntime.defaultModels && typeof currentRuntime.defaultModels === 'object'
+            ? (currentRuntime.defaultModels as Record<string, string>)
+            : {};
+        const nextRuntime = {
+          ...currentRuntime,
+          defaultModels: {
+            ...existingModels,
+            [providerId]: newModel,
+          },
+        };
+        store.setRuntimeSettings(nextRuntime, actorUid);
+        config = applyRuntimeSettingsToConfig(baseConfig, nextRuntime);
+      },
+    },
+  });
+  modelManager.restorePersistedModels(config);
+
+  const autoUpdateCoordinator = new AutoUpdateCoordinator({
+    store,
+    modelManager,
+    pluginManager,
+    skillManager,
+    skillsDir,
+    getConfig: () => config,
+    currentAppVersion: readPackageVersion(),
+    fetchFn: options?.autoUpdateFetchFn,
+    now: options?.autoUpdateNow,
+    jitterMaxMs: options?.autoUpdateJitterMaxMs,
+    redact: (m) => redactor.redactString(m),
+  });
+
+  if (options?.startAutoUpdateScheduler !== false) {
+    autoUpdateCoordinator.start();
+  }
+
   const router = new ModelRouter({
     providers: providerList,
     rules: config.routing,
     rateTracker,
     eventBus,
+    hooks: {
+      onModelNotFound: (providerName, failedModel, error) =>
+        modelManager.handleModelNotFound(providerName, failedModel, error),
+      onChatSuccess: (providerName, model) => modelManager.recordLiveOutcome(providerName, model, true),
+      onChatError: (providerName, model) => modelManager.recordLiveOutcome(providerName, model, false),
+    },
   });
 
   const toKernelConfig = (c: ServerRuntimeConfig) => ({
@@ -1331,6 +1411,12 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
           ...parsed.data.agent,
         };
       }
+      if (parsed.data.autoUpdate) {
+        mergedPatch.autoUpdate = {
+          ...((currentRuntime.autoUpdate as Record<string, unknown> | undefined) ?? {}),
+          ...parsed.data.autoUpdate,
+        };
+      }
       if (parsed.data.enabledProviders) {
         mergedPatch.enabledProviders = {
           ...((currentRuntime.enabledProviders as Record<string, boolean> | undefined) ?? {}),
@@ -1360,6 +1446,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         }
       }
       kernel.updateConfig(toKernelConfig(config));
+      autoUpdateCoordinator.reschedule();
 
       store.appendAuditLog({
         uid: request.actor!.uid,
@@ -1374,6 +1461,64 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
         config: maskHarnessConfig(config),
         providers: providerList.map((p) => serializeProviderSummary(p, true)),
       };
+    }
+  );
+
+  fastify.get(
+    '/admin/auto-update/status',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async () => autoUpdateCoordinator.getStatus()
+  );
+
+  fastify.post(
+    '/admin/auto-update/run',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      try {
+        const res = await autoUpdateCoordinator.runTick('manual', request.actor!.uid, request.ip);
+        if (res.locked) {
+          return reply.code(409).send({
+            error: 'Auto-update tick already in progress',
+            status: res.status,
+          });
+        }
+        return {
+          run: res.run ?? null,
+          skipped: res.skipped ?? null,
+          status: res.status,
+        };
+      } catch (err) {
+        return reply.code(500).send({
+          error: redactor.redactString(err instanceof Error ? err.message : String(err)),
+          status: autoUpdateCoordinator.getStatus(),
+        });
+      }
+    }
+  );
+
+  fastify.post(
+    '/admin/models/rollback',
+    { preHandler: [authenticate({ checkRevoked: true }), requireRole('admin')] },
+    async (request, reply) => {
+      const parsed = RollbackModelSchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error);
+      try {
+        const provider = modelManager.rollbackProviderModel(
+          parsed.data.providerId,
+          request.actor!.uid,
+          request.ip
+        );
+        return {
+          provider,
+          config: maskHarnessConfig(config),
+          providers: providerList.map((p) => serializeProviderSummary(p, true)),
+          status: autoUpdateCoordinator.getStatus(),
+        };
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   );
 
@@ -1414,6 +1559,7 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
   });
 
   const close = async () => {
+    autoUpdateCoordinator.stop();
     for (const runMap of activeRunControllers.values()) {
       for (const ctrl of runMap.values()) {
         ctrl.abort();
@@ -1434,6 +1580,8 @@ export async function buildHarnessServer(options?: BuildServerOptions): Promise<
     kernel,
     pluginManager,
     skillManager,
+    modelManager,
+    autoUpdateCoordinator,
     eventBus,
     get config() {
       return config;

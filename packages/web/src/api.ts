@@ -3,6 +3,7 @@ import type {
   AdminUserDto,
   AuditEntryDto,
   AuthConfigResponse,
+  AutoUpdateStatusDto,
   DagNodeDto,
   DagTreeResponse,
   ForkOverridesDto,
@@ -394,6 +395,40 @@ export async function refreshProviderModels(baseUrl: string, token?: string): Pr
 export async function fetchConfig(baseUrl: string, token?: string): Promise<MaskedHarnessConfigDto> {
   const res = await apiRequest<{ config: MaskedHarnessConfigDto }>(baseUrl, '/config', { token });
   return res.config;
+}
+
+export async function fetchAutoUpdateStatus(baseUrl: string, token?: string): Promise<AutoUpdateStatusDto> {
+  return apiRequest<AutoUpdateStatusDto>(baseUrl, '/admin/auto-update/status', { token });
+}
+
+export async function triggerAutoUpdateRun(
+  baseUrl: string,
+  token?: string
+): Promise<{ status: AutoUpdateStatusDto; skipped?: string | null }> {
+  return apiRequest<{ status: AutoUpdateStatusDto; skipped?: string | null }>(
+    baseUrl,
+    '/admin/auto-update/run',
+    {
+      method: 'POST',
+      token,
+    }
+  );
+}
+
+export async function rollbackProviderModel(
+  baseUrl: string,
+  token: string | undefined,
+  providerId: string
+): Promise<{ status: AutoUpdateStatusDto; providers: ProviderStatusDto[] }> {
+  return apiRequest<{ status: AutoUpdateStatusDto; providers: ProviderStatusDto[] }>(
+    baseUrl,
+    '/admin/models/rollback',
+    {
+      method: 'POST',
+      token,
+      body: { providerId },
+    }
+  );
 }
 
 export async function patchAdminSettings(

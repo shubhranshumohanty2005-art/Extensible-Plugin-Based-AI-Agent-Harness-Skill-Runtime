@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Download, RefreshCw, Shield } from 'lucide-react';
+import { Download, RefreshCw, RotateCcw, Shield } from 'lucide-react';
 import {
   downloadAdminAuditExport,
   fetchAdminAudit,
   fetchAdminUsers,
+  fetchAutoUpdateStatus,
   fetchConfig,
   fetchPlugins,
   fetchProviders,
@@ -11,11 +12,14 @@ import {
   patchAdminSettings,
   refreshProviderModels,
   reloadPlugin,
+  rollbackProviderModel,
+  triggerAutoUpdateRun,
   updateAdminUser,
 } from '../api.js';
 import type {
   AdminUserDto,
   AuditEntryDto,
+  AutoUpdateStatusDto,
   MaskedHarnessConfigDto,
   PluginInfoDto,
   ProviderStatusDto,
@@ -37,6 +41,7 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
   const [skills, setSkills] = useState<SkillInfoDto[]>([]);
   const [providers, setProviders] = useState<ProviderStatusDto[]>([]);
   const [configData, setConfigData] = useState<MaskedHarnessConfigDto | null>(null);
+  const [autoUpdateStatus, setAutoUpdateStatus] = useState<AutoUpdateStatusDto | null>(null);
   const [adminSubTab, setAdminSubTab] = useState<'overview' | 'settings'>('overview');
 
   const [maxStepsDraft, setMaxStepsDraft] = useState('');
@@ -46,8 +51,16 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
   const [fastProviderDraft, setFastProviderDraft] = useState('');
   const [reasoningProviderDraft, setReasoningProviderDraft] = useState('');
   const [enabledDraft, setEnabledDraft] = useState<Record<string, boolean>>({});
+  const [autoUpdateEnabledDraft, setAutoUpdateEnabledDraft] = useState(false);
+  const [autoUpdateCronDraft, setAutoUpdateCronDraft] = useState('0 3 * * *');
+  const [autoUpdateTzDraft, setAutoUpdateTzDraft] = useState('Asia/Kolkata');
+  const [autoUpdateQuietStartDraft, setAutoUpdateQuietStartDraft] = useState('');
+  const [autoUpdateQuietEndDraft, setAutoUpdateQuietEndDraft] = useState('');
+  const [autoModelModeDraft, setAutoModelModeDraft] = useState<'off' | 'failover-only' | 'auto-upgrade'>('failover-only');
   const [savingSettings, setSavingSettings] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState(false);
+  const [runningAutoUpdate, setRunningAutoUpdate] = useState(false);
+  const [rollingBackProvider, setRollingBackProvider] = useState<string | null>(null);
 
   const [actionFilter, setActionFilter] = useState('');
   const [uidFilter, setUidFilter] = useState('');
@@ -63,12 +76,20 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
     const map: Record<string, boolean> = {};
     for (const p of cfg.providers) map[p.id] = p.enabled;
     setEnabledDraft(map);
+    if (cfg.autoUpdate) {
+      setAutoUpdateEnabledDraft(cfg.autoUpdate.enabled);
+      setAutoUpdateCronDraft(cfg.autoUpdate.cron);
+      setAutoUpdateTzDraft(cfg.autoUpdate.timezone);
+      setAutoUpdateQuietStartDraft(cfg.autoUpdate.quietHoursStart ?? '');
+      setAutoUpdateQuietEndDraft(cfg.autoUpdate.quietHoursEnd ?? '');
+      setAutoModelModeDraft(cfg.autoUpdate.modelUpgradeMode);
+    }
   };
 
   const loadAll = async (opts?: { preserveStatus?: boolean }) => {
     if (role !== 'admin') return;
     try {
-      const [u, a, pl, sk, pr, cfg] = await Promise.all([
+      const [u, a, pl, sk, pr, cfg, au] = await Promise.all([
         fetchAdminUsers(baseUrl, token),
         fetchAdminAudit(baseUrl, token, {
           uid: uidFilter.trim() || undefined,
@@ -79,6 +100,7 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
         fetchSkills(baseUrl, token),
         fetchProviders(baseUrl, token),
         fetchConfig(baseUrl, token).catch(() => null),
+        fetchAutoUpdateStatus(baseUrl, token).catch(() => null),
       ]);
       setUsers(u);
       setAudit(a);
@@ -89,6 +111,9 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
       if (cfg) {
         setConfigData(cfg);
         syncDrafts(cfg);
+      }
+      if (au) {
+        setAutoUpdateStatus(au);
       }
       if (!opts?.preserveStatus) {
         setStatusMsg(null);
@@ -142,6 +167,36 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
     }
   };
 
+  const handleRunAutoUpdate = async () => {
+    setRunningAutoUpdate(true);
+    try {
+      const res = await triggerAutoUpdateRun(baseUrl, token);
+      setAutoUpdateStatus(res.status);
+      setStatusMsg(res.skipped ? `Auto-update skipped (${res.skipped}).` : 'Auto-update tick completed.');
+      await loadAll({ preserveStatus: true });
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to run auto-update tick');
+    } finally {
+      setRunningAutoUpdate(false);
+    }
+  };
+
+  const handleRollbackModel = async (providerId: string) => {
+    setRollingBackProvider(providerId);
+    try {
+      const res = await rollbackProviderModel(baseUrl, token, providerId);
+      setAutoUpdateStatus(res.status);
+      setProviders(res.providers);
+      onProvidersChanged?.(res.providers);
+      setStatusMsg(`Rolled back ${providerId} default model.`);
+      await loadAll({ preserveStatus: true });
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : `Failed to rollback ${providerId} model`);
+    } finally {
+      setRollingBackProvider(null);
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
@@ -156,6 +211,16 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
         routing: {
           fastProvider: fastProviderDraft || undefined,
           reasoningProvider: reasoningProviderDraft || undefined,
+        },
+        autoUpdate: {
+          enabled: autoUpdateEnabledDraft,
+          cron: autoUpdateCronDraft.trim() || undefined,
+          timezone: autoUpdateTzDraft.trim() || undefined,
+          ...(autoUpdateQuietStartDraft.trim()
+            ? { quietHoursStart: autoUpdateQuietStartDraft.trim() }
+            : {}),
+          ...(autoUpdateQuietEndDraft.trim() ? { quietHoursEnd: autoUpdateQuietEndDraft.trim() } : {}),
+          modelUpgradeMode: autoModelModeDraft,
         },
         enabledProviders: enabledDraft,
       });
@@ -202,10 +267,36 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
 
       {statusMsg && (
         <div
-          className={`alert-chip ${statusMsg.includes('saved and audited') ? '' : 'alert-danger'}`}
+          className={`alert-chip ${
+            statusMsg.includes('saved and audited') ||
+            statusMsg.includes('completed') ||
+            statusMsg.includes('Rolled back')
+              ? ''
+              : 'alert-danger'
+          }`}
           data-testid="admin-status-msg"
         >
           {statusMsg}
+        </div>
+      )}
+
+      {(autoUpdateStatus?.providers ?? [])
+        .filter((pm) => Boolean(pm.warningBanner))
+        .map((pm) => (
+          <div key={pm.providerId} className="alert-chip alert-danger" data-testid={`model-banner-${pm.providerId}`}>
+            {pm.warningBanner}
+          </div>
+        ))}
+
+      {autoUpdateStatus?.appVersion?.updateAvailable && autoUpdateStatus.appVersion.latestVersion && (
+        <div className="alert-chip" data-testid="app-update-banner">
+          Update available: v{autoUpdateStatus.appVersion.latestVersion} (running v
+          {autoUpdateStatus.appVersion.currentVersion}){' '}
+          {autoUpdateStatus.appVersion.releaseUrl && (
+            <a href={autoUpdateStatus.appVersion.releaseUrl} target="_blank" rel="noreferrer">
+              Release notes
+            </a>
+          )}
         </div>
       )}
 
@@ -303,6 +394,70 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
                           </span>
                         </label>
                       ))}
+                    </div>
+                  </div>
+                  <div className="field">
+                    <span>Auto Fetch &amp; Model Management</span>
+                    <label className="row-gap">
+                      <input
+                        type="checkbox"
+                        checked={autoUpdateEnabledDraft}
+                        onChange={(e) => setAutoUpdateEnabledDraft(e.target.checked)}
+                        data-testid="settings-auto-update-enabled"
+                      />
+                      <span>Enable Scheduled Auto-Update Tick</span>
+                    </label>
+                    <label className="field" style={{ marginTop: 8 }}>
+                      <span>Model Upgrade Mode</span>
+                      <select
+                        value={autoModelModeDraft}
+                        onChange={(e) =>
+                          setAutoModelModeDraft(e.target.value as 'off' | 'failover-only' | 'auto-upgrade')
+                        }
+                        data-testid="settings-auto-model-upgrade"
+                      >
+                        <option value="off">off</option>
+                        <option value="failover-only">failover-only</option>
+                        <option value="auto-upgrade">auto-upgrade</option>
+                      </select>
+                    </label>
+                    <label className="field" style={{ marginTop: 8 }}>
+                      <span>Cron Schedule (5-field)</span>
+                      <input
+                        type="text"
+                        value={autoUpdateCronDraft}
+                        onChange={(e) => setAutoUpdateCronDraft(e.target.value)}
+                        data-testid="settings-auto-update-cron"
+                      />
+                    </label>
+                    <label className="field" style={{ marginTop: 8 }}>
+                      <span>Timezone (IANA)</span>
+                      <input
+                        type="text"
+                        value={autoUpdateTzDraft}
+                        onChange={(e) => setAutoUpdateTzDraft(e.target.value)}
+                        data-testid="settings-auto-update-tz"
+                      />
+                    </label>
+                    <div className="row-gap" style={{ marginTop: 8 }}>
+                      <label className="field">
+                        <span>Quiet Start (HH:MM)</span>
+                        <input
+                          type="text"
+                          placeholder="22:00"
+                          value={autoUpdateQuietStartDraft}
+                          onChange={(e) => setAutoUpdateQuietStartDraft(e.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Quiet End (HH:MM)</span>
+                        <input
+                          type="text"
+                          placeholder="06:00"
+                          value={autoUpdateQuietEndDraft}
+                          onChange={(e) => setAutoUpdateQuietEndDraft(e.target.value)}
+                        />
+                      </label>
                     </div>
                   </div>
                 </div>
@@ -435,6 +590,83 @@ export function AdminPanel({ baseUrl, token, role, onProvidersChanged }: AdminPa
           </div>
         </section>
       </div>
+
+      <section className="card" style={{ marginTop: 16 }} data-testid="auto-update-card">
+        <div className="panel-subhead">
+          <h4>Auto Fetch &amp; Model Management</h4>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => void handleRunAutoUpdate()}
+            disabled={runningAutoUpdate}
+            data-testid="auto-update-run-btn"
+          >
+            <RefreshCw size={12} />
+            {runningAutoUpdate ? 'Running tick...' : 'Run Check Now'}
+          </button>
+        </div>
+        {autoUpdateStatus && autoUpdateStatus.schedule && autoUpdateStatus.appVersion ? (
+          <div className="stack">
+            <p className="muted-sm">
+              Scheduler: <strong>{autoUpdateStatus.enabled ? 'ON' : 'OFF'}</strong> | Mode:{' '}
+              <code>{autoUpdateStatus.mode}</code> | Cron: <code>{autoUpdateStatus.schedule.cron}</code> (
+              {autoUpdateStatus.schedule.timezone}) | App:{' '}
+              <code>v{autoUpdateStatus.appVersion.currentVersion}</code>
+              {autoUpdateStatus.schedule.nextRunAt
+                ? ` | Next: ${new Date(autoUpdateStatus.schedule.nextRunAt).toLocaleString()}`
+                : ''}
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>Current Model</th>
+                  <th>Previous (Rollback)</th>
+                  <th>Candidate</th>
+                  <th>Last Probe</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(autoUpdateStatus.providers ?? []).map((pm) => {
+                  const latestProbe = pm.probeHistory[0];
+                  return (
+                    <tr key={pm.providerId} data-testid={`model-state-${pm.providerId}`}>
+                      <td><code>{pm.providerId}</code></td>
+                      <td><code>{pm.currentModel}</code></td>
+                      <td>{pm.previousModel ? <code>{pm.previousModel}</code> : '—'}</td>
+                      <td>
+                        {pm.candidateModel
+                          ? `${pm.candidateModel} (${pm.candidateStreak})`
+                          : '—'}
+                      </td>
+                      <td>
+                        {latestProbe
+                          ? `${latestProbe.passed ? 'verified' : 'failed'} (${latestProbe.latencyMs}ms)`
+                          : 'unprobed'}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          disabled={!pm.previousModel || rollingBackProvider === pm.providerId}
+                          onClick={() => void handleRollbackModel(pm.providerId)}
+                          data-testid={`rollback-model-${pm.providerId}`}
+                        >
+                          <RotateCcw size={12} />
+                          Rollback
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="muted-sm">Loading auto-update status...</p>
+        )}
+      </section>
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="panel-subhead">

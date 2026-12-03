@@ -7,19 +7,23 @@ import type {
   AppendNodeInput,
   ApiKeyRecord,
   AuditLogEntry,
+  AutoUpdateRunRecord,
   BranchDiff,
   BranchInfo,
   BranchMetrics,
   DagNode,
   DagNodePayload,
   DagToolCall,
+  DiscoveredCatalogModelRecord,
   ForkOverrides,
   ForkResult,
   ImportSessionBundleInput,
+  ModelProbeResultRecord,
   NodeType,
   PagedNodesResult,
   ProviderBreakdown,
   ProviderCostStats,
+  ProviderModelStateRecord,
   ProviderPricingMap,
   PublicApiKeyRecord,
   RebuiltChatMessage,
@@ -191,6 +195,42 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   date TEXT NOT NULL,
   tokens INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (uid, date)
+);
+
+CREATE TABLE IF NOT EXISTS provider_model_states (
+  provider_id TEXT PRIMARY KEY,
+  current_model TEXT NOT NULL,
+  previous_model TEXT,
+  candidate_model TEXT,
+  candidate_streak INTEGER NOT NULL DEFAULT 0,
+  catalog_models TEXT NOT NULL DEFAULT '[]',
+  verified_models TEXT NOT NULL DEFAULT '[]',
+  probe_history TEXT NOT NULL DEFAULT '[]',
+  last_probed_at INTEGER,
+  warning_banner TEXT,
+  promoted_at INTEGER,
+  trial_until INTEGER,
+  live_successes INTEGER NOT NULL DEFAULT 0,
+  live_errors INTEGER NOT NULL DEFAULT 0,
+  consecutive_default_failures INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auto_update_runs (
+  id TEXT PRIMARY KEY,
+  trigger TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  status TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_auto_update_runs_started ON auto_update_runs(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS auto_update_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
 );
 `;
 
@@ -1193,4 +1233,167 @@ export class HarnessStore {
 
     return messages;
   }
+
+  // ---------------------------------------------------------------------------
+  // Auto-Update & Provider Model State Persistence
+  // ---------------------------------------------------------------------------
+  getProviderModelState(providerId: string): ProviderModelStateRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM provider_model_states WHERE provider_id = ?')
+      .get(providerId) as Record<string, unknown> | undefined;
+    return row ? mapProviderModelStateRow(row) : null;
+  }
+
+  listProviderModelStates(): ProviderModelStateRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM provider_model_states ORDER BY provider_id ASC')
+      .all() as Array<Record<string, unknown>>;
+    return rows.map(mapProviderModelStateRow);
+  }
+
+  upsertProviderModelState(state: ProviderModelStateRecord): ProviderModelStateRecord {
+    this.db
+      .prepare(
+        `INSERT INTO provider_model_states (
+          provider_id, current_model, previous_model, candidate_model, candidate_streak,
+          catalog_models, verified_models, probe_history, last_probed_at, warning_banner,
+          promoted_at, trial_until, live_successes, live_errors, consecutive_default_failures, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(provider_id) DO UPDATE SET
+          current_model = excluded.current_model,
+          previous_model = excluded.previous_model,
+          candidate_model = excluded.candidate_model,
+          candidate_streak = excluded.candidate_streak,
+          catalog_models = excluded.catalog_models,
+          verified_models = excluded.verified_models,
+          probe_history = excluded.probe_history,
+          last_probed_at = excluded.last_probed_at,
+          warning_banner = excluded.warning_banner,
+          promoted_at = excluded.promoted_at,
+          trial_until = excluded.trial_until,
+          live_successes = excluded.live_successes,
+          live_errors = excluded.live_errors,
+          consecutive_default_failures = excluded.consecutive_default_failures,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        state.providerId,
+        state.currentModel,
+        state.previousModel,
+        state.candidateModel,
+        state.candidateStreak,
+        JSON.stringify(state.catalogModels),
+        JSON.stringify(state.verifiedModels),
+        JSON.stringify(state.probeHistory),
+        state.lastProbedAt,
+        state.warningBanner,
+        state.promotedAt,
+        state.trialUntil,
+        state.liveSuccesses,
+        state.liveErrors,
+        state.consecutiveDefaultFailures,
+        state.updatedAt
+      );
+    return this.getProviderModelState(state.providerId)!;
+  }
+
+  insertAutoUpdateRun(input: {
+    id?: string;
+    trigger: 'schedule' | 'manual';
+    startedAt: number;
+    status?: 'running' | 'success' | 'skipped' | 'error';
+    summary?: Record<string, unknown>;
+  }): AutoUpdateRunRecord {
+    const id = input.id ?? randomUUID();
+    const status = input.status ?? 'running';
+    const summary = input.summary ?? {};
+    this.db
+      .prepare(
+        `INSERT INTO auto_update_runs (id, trigger, started_at, finished_at, status, summary, error)
+         VALUES (?, ?, ?, NULL, ?, ?, NULL)`
+      )
+      .run(id, input.trigger, input.startedAt, status, JSON.stringify(summary));
+    return {
+      id,
+      trigger: input.trigger,
+      startedAt: input.startedAt,
+      finishedAt: null,
+      status,
+      summary,
+      error: null,
+    };
+  }
+
+  finishAutoUpdateRun(
+    id: string,
+    patch: {
+      finishedAt: number;
+      status: 'success' | 'skipped' | 'error';
+      summary: Record<string, unknown>;
+      error?: string | null;
+    }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE auto_update_runs SET finished_at = ?, status = ?, summary = ?, error = ? WHERE id = ?`
+      )
+      .run(patch.finishedAt, patch.status, JSON.stringify(patch.summary), patch.error ?? null, id);
+  }
+
+  listAutoUpdateRuns(limit = 20): AutoUpdateRunRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM auto_update_runs ORDER BY started_at DESC LIMIT ?')
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      trigger: row.trigger === 'manual' ? 'manual' : 'schedule',
+      startedAt: Number(row.started_at),
+      finishedAt: typeof row.finished_at === 'number' ? row.finished_at : null,
+      status:
+        row.status === 'success' || row.status === 'skipped' || row.status === 'error'
+          ? row.status
+          : 'running',
+      summary: safeParseJson<Record<string, unknown>>(String(row.summary ?? '{}'), {}),
+      error: typeof row.error === 'string' ? row.error : null,
+    }));
+  }
+
+  getAutoUpdateMeta<T = unknown>(key: string): T | null {
+    const row = this.db
+      .prepare('SELECT value FROM auto_update_meta WHERE key = ?')
+      .get(key) as { value: string } | undefined;
+    if (!row) return null;
+    return safeParseJson<T | null>(row.value, null);
+  }
+
+  setAutoUpdateMeta(key: string, value: unknown): void {
+    this.db
+      .prepare(
+        `INSERT INTO auto_update_meta (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run(key, JSON.stringify(value), Date.now());
+  }
+}
+
+function mapProviderModelStateRow(row: Record<string, unknown>): ProviderModelStateRecord {
+  return {
+    providerId: String(row.provider_id),
+    currentModel: String(row.current_model),
+    previousModel: typeof row.previous_model === 'string' ? row.previous_model : null,
+    candidateModel: typeof row.candidate_model === 'string' ? row.candidate_model : null,
+    candidateStreak: Number(row.candidate_streak ?? 0),
+    catalogModels: safeParseJson<DiscoveredCatalogModelRecord[]>(String(row.catalog_models ?? '[]'), []),
+    verifiedModels: safeParseJson<string[]>(String(row.verified_models ?? '[]'), []),
+    probeHistory: safeParseJson<ModelProbeResultRecord[]>(String(row.probe_history ?? '[]'), []),
+    lastProbedAt: typeof row.last_probed_at === 'number' ? row.last_probed_at : null,
+    warningBanner: typeof row.warning_banner === 'string' ? row.warning_banner : null,
+    promotedAt: typeof row.promoted_at === 'number' ? row.promoted_at : null,
+    trialUntil: typeof row.trial_until === 'number' ? row.trial_until : null,
+    liveSuccesses: Number(row.live_successes ?? 0),
+    liveErrors: Number(row.live_errors ?? 0),
+    consecutiveDefaultFailures: Number(row.consecutive_default_failures ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
 }

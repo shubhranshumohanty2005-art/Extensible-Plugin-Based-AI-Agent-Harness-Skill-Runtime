@@ -1,6 +1,7 @@
 import { unwrapUntrustedToolOutput } from '@agent-harness/sandbox';
 import type {
   ChatMessage,
+  DiscoveredModelInfo,
   McpToolDefinition,
   ModelChatOptions,
   ModelChunk,
@@ -26,8 +27,33 @@ export class ProviderHttpError extends Error {
   }
 }
 
+export function isModelNotFoundError(err: unknown): boolean {
+  if (!(err instanceof ProviderHttpError)) {
+    if (err instanceof Error) {
+      return /model_not_found|model[_\s-]*decommissioned|does not exist.*model/i.test(err.message);
+    }
+    return false;
+  }
+  if (![400, 404, 410, 422].includes(err.status)) {
+    return false;
+  }
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('model_not_found') ||
+    msg.includes('decommissioned') ||
+    msg.includes('model_decommissioned') ||
+    msg.includes('does not exist') ||
+    msg.includes('unknown model') ||
+    msg.includes('invalid model') ||
+    (err.status === 404 && msg.includes('model')) ||
+    /model\s+['"`]?[^\s'"`]+['"`]?\s+(is\s+)?(not found|deprecated|retired|unavailable)/i.test(err.message)
+  );
+}
+
 export interface ProviderRateState {
   remainingRequests: number | null;
+  remainingTokens: number | null;
+  limitTokens: number | null;
   resetAtMs: number | null;
   cooldownUntilMs: number;
 }
@@ -39,6 +65,8 @@ export class ProviderRateTracker {
     return (
       this.states.get(provider) ?? {
         remainingRequests: null,
+        remainingTokens: null,
+        limitTokens: null,
         resetAtMs: null,
         cooldownUntilMs: 0,
       }
@@ -51,6 +79,16 @@ export class ProviderRateTracker {
     if (remaining !== null) {
       const parsed = Number.parseInt(remaining, 10);
       if (Number.isFinite(parsed)) state.remainingRequests = parsed;
+    }
+    const remainingTokens = headers.get('x-ratelimit-remaining-tokens');
+    if (remainingTokens !== null) {
+      const parsed = Number.parseInt(remainingTokens, 10);
+      if (Number.isFinite(parsed)) state.remainingTokens = parsed;
+    }
+    const limitTokens = headers.get('x-ratelimit-limit-tokens');
+    if (limitTokens !== null) {
+      const parsed = Number.parseInt(limitTokens, 10);
+      if (Number.isFinite(parsed)) state.limitTokens = parsed;
     }
     const retryAfter = parseRetryAfterMs(headers.get('retry-after'));
     if (retryAfter !== undefined) {
@@ -279,7 +317,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     return this.enabled && Boolean(this.apiKey && this.apiKey.trim().length > 0);
   }
 
-  async listModels(options?: { timeoutMs?: number }): Promise<string[]> {
+  async listModelCatalog(options?: { timeoutMs?: number }): Promise<DiscoveredModelInfo[]> {
     if (!this.apiKey || !this.apiKey.trim()) {
       return [];
     }
@@ -291,6 +329,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    this.rateTracker.updateFromHeaders(this.name, response.headers);
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
       throw new ProviderHttpError(
@@ -300,21 +339,38 @@ export class OpenAICompatibleProvider implements ModelProvider {
       );
     }
     const payload = (await response.json()) as {
-      data?: Array<{ id?: unknown }>;
-      models?: Array<{ id?: unknown }>;
+      data?: Array<Record<string, unknown>>;
+      models?: Array<Record<string, unknown>>;
     };
     const rawList = Array.isArray(payload.data)
       ? payload.data
       : Array.isArray(payload.models)
         ? payload.models
         : [];
-    const seen = new Set<string>();
+    const byId = new Map<string, DiscoveredModelInfo>();
     for (const item of rawList) {
-      if (item && typeof item.id === 'string' && item.id.trim()) {
-        seen.add(item.id.trim());
-      }
+      if (!item || typeof item.id !== 'string' || !item.id.trim()) continue;
+      const id = item.id.trim();
+      if (byId.has(id)) continue;
+      const ctxRaw = item.context_window ?? item.max_model_len ?? item.context_length;
+      const contextWindow =
+        typeof ctxRaw === 'number' && Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : undefined;
+      const ownedBy = typeof item.owned_by === 'string' && item.owned_by.trim() ? item.owned_by.trim() : undefined;
+      const created =
+        typeof item.created === 'number' && Number.isFinite(item.created) ? item.created : undefined;
+      byId.set(id, {
+        id,
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(ownedBy !== undefined ? { ownedBy } : {}),
+        ...(created !== undefined ? { created } : {}),
+      });
     }
-    return Array.from(seen);
+    return Array.from(byId.values());
+  }
+
+  async listModels(options?: { timeoutMs?: number }): Promise<string[]> {
+    const items = await this.listModelCatalog(options);
+    return items.map((item) => item.id);
   }
 
   async *chat(

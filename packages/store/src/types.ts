@@ -259,3 +259,64 @@ export interface ImportSessionBundleInput {
   };
   nodes: ImportSessionNodeInput[];
 }
+
+export interface DiscoveredCatalogModelRecord {
+  id: string;
+  contextWindow?: number;
+  ownedBy?: string;
+  created?: number;
+}
+
+export interface ModelProbeResultRecord {
+  model: string;
+  passed: boolean;
+  validToolCall: boolean;
+  latencyMs: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  contextWindow?: number;
+  remainingTokens?: number | null;
+  remainingRequests?: number | null;
+  score?: number;
+  error?: string;
+  timestamp: number;
+}
+
+export interface ProviderModelStateRecord {
+  providerId: string;
+  currentModel: string;
+  previousModel: string | null;
+  candidateModel: string | null;
+  candidateStreak: number;
+  catalogModels: DiscoveredCatalogModelRecord[];
+  verifiedModels: string[];
+  probeHistory: ModelProbeResultRecord[];
+  lastProbedAt: number | null;
+  warningBanner: string | null;
+  promotedAt: number | null;
+  trialUntil: number | null;
+  liveSuccesses: number;
+  liveErrors: number;
+  consecutiveDefaultFailures: number;
+  updatedAt: number;
+}
+
+export interface AutoUpdateRunRecord {
+  id: string;
+  trigger: 'schedule' | 'manual';
+  startedAt: number;
+  finishedAt: number | null;
+  status: 'running' | 'success' | 'skipped' | 'error';
+  summary: Record<string, unknown>;
+  error: string | null;
+}
+
+export interface AppUpdateStatusRecord {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  releaseName?: string | null;
+  checkedAt: number | null;
+  etag?: string | null;
+}

@@ -90,6 +90,13 @@ export interface ModelChatOptions {
   timeoutMs?: number;
 }
 
+export interface DiscoveredModelInfo {
+  id: string;
+  contextWindow?: number;
+  ownedBy?: string;
+  created?: number;
+}
+
 export interface ModelProvider {
   readonly name: string;
   readonly label?: string;
@@ -99,6 +106,7 @@ export interface ModelProvider {
   enabled?: boolean;
   isConfigured(): boolean;
   listModels?: (options?: { timeoutMs?: number }) => Promise<string[]>;
+  listModelCatalog?: (options?: { timeoutMs?: number }) => Promise<DiscoveredModelInfo[]>;
   setDefaultModel?: (model: string) => void;
   setEnabled?: (enabled: boolean) => void;
   chat(

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { isValidCronExpression, isValidTimeZone } from './cron.js';
 
 /**
  * Configuration Precedence (lowest to highest priority):
@@ -226,6 +227,43 @@ export const HarnessConfigSchema = z.object({
   }),
   audit: z.object({
     retentionDays: z.number().int().positive().default(90),
+  }),
+  autoUpdate: z.object({
+    enabled: z.boolean().default(false),
+    cron: z
+      .string()
+      .min(1)
+      .refine((v) => isValidCronExpression(v), { message: 'Invalid 5-field cron expression' })
+      .default('0 3 * * *'),
+    timezone: z
+      .string()
+      .min(1)
+      .refine((v) => isValidTimeZone(v), { message: 'Invalid IANA timezone' })
+      .default('Asia/Kolkata'),
+    quietHoursStart: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM 24-hour time')
+      .optional(),
+    quietHoursEnd: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM 24-hour time')
+      .optional(),
+    modelUpgradeMode: z.enum(['off', 'failover-only', 'auto-upgrade']).default('failover-only'),
+    probeTimeoutMs: z.number().int().positive().max(30_000).default(12_000),
+    probeMaxTokens: z.number().int().positive().max(256).default(48),
+    maxProbeCandidates: z.number().int().positive().max(20).default(5),
+    failureThreshold: z.number().int().positive().max(10).default(2),
+    promotionStreakRequired: z.number().int().positive().max(10).default(3),
+    promotionMargin: z.number().min(0).max(100).default(5),
+    trialWindowMs: z.number().int().positive().default(24 * 60 * 60 * 1000),
+    rollbackErrorRateThreshold: z.number().min(0.05).max(1).default(0.35),
+    rollbackMinSamples: z.number().int().positive().default(3),
+    allowlists: z.record(z.string().min(1), z.array(z.string().min(1))).default({}),
+    denylists: z.record(z.string().min(1), z.array(z.string().min(1))).default({}),
+    githubRepo: z
+      .string()
+      .min(1)
+      .default('shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime'),
   }),
   paths: z.object({
     workspaceRoot: z.string().default(''),
@@ -479,6 +517,37 @@ export function loadConfigFromEnv(
     audit: {
       retentionDays: parseStrictInt(env.AUDIT_RETENTION_DAYS, 90),
     },
+    autoUpdate: {
+      enabled: parseBool(env.AUTO_UPDATE_ENABLED, false),
+      cron: env.AUTO_UPDATE_CRON?.trim() || '0 3 * * *',
+      timezone: env.AUTO_UPDATE_TZ?.trim() || 'Asia/Kolkata',
+      ...(env.AUTO_UPDATE_QUIET_START?.trim()
+        ? { quietHoursStart: env.AUTO_UPDATE_QUIET_START.trim() }
+        : {}),
+      ...(env.AUTO_UPDATE_QUIET_END?.trim()
+        ? { quietHoursEnd: env.AUTO_UPDATE_QUIET_END.trim() }
+        : {}),
+      modelUpgradeMode:
+        env.AUTO_MODEL_UPGRADE === 'off' ||
+        env.AUTO_MODEL_UPGRADE === 'failover-only' ||
+        env.AUTO_MODEL_UPGRADE === 'auto-upgrade'
+          ? env.AUTO_MODEL_UPGRADE
+          : 'failover-only',
+      probeTimeoutMs: parseStrictInt(env.AUTO_UPDATE_PROBE_TIMEOUT_MS, 12_000),
+      probeMaxTokens: parseStrictInt(env.AUTO_UPDATE_PROBE_MAX_TOKENS, 48),
+      maxProbeCandidates: parseStrictInt(env.AUTO_UPDATE_MAX_PROBE_CANDIDATES, 5),
+      failureThreshold: parseStrictInt(env.AUTO_UPDATE_FAILURE_THRESHOLD, 2),
+      promotionStreakRequired: parseStrictInt(env.AUTO_UPDATE_PROMOTION_STREAK, 3),
+      promotionMargin: parseStrictFloat(env.AUTO_UPDATE_PROMOTION_MARGIN, 5),
+      trialWindowMs: parseStrictInt(env.AUTO_UPDATE_TRIAL_WINDOW_MS, 24 * 60 * 60 * 1000),
+      rollbackErrorRateThreshold: parseStrictFloat(env.AUTO_UPDATE_ROLLBACK_ERROR_RATE, 0.35),
+      rollbackMinSamples: parseStrictInt(env.AUTO_UPDATE_ROLLBACK_MIN_SAMPLES, 3),
+      allowlists: {},
+      denylists: {},
+      githubRepo:
+        env.AUTO_UPDATE_GITHUB_REPO?.trim() ||
+        'shubhranshumohanty2005-art/Extensible-Plugin-Based-AI-Agent-Harness-Skill-Runtime',
+    },
     paths: {
       workspaceRoot: env.WORKSPACE_ROOT?.trim() || '',
       pluginsDir: env.PLUGINS_DIR || './plugins',
@@ -539,7 +608,7 @@ function applyRawRuntimeSettings(
   runtime: Record<string, unknown>
 ): Record<string, unknown> {
   let merged = { ...baseRaw };
-  for (const section of ['limits', 'routing', 'agent', 'sandbox', 'skillMatching'] as const) {
+  for (const section of ['limits', 'routing', 'agent', 'sandbox', 'skillMatching', 'autoUpdate'] as const) {
     if (isPlainObject(runtime[section])) {
       merged = deepMergeObjects(merged, { [section]: runtime[section] });
     }
@@ -566,6 +635,7 @@ export const RuntimeSettingsPatchSchema = z.object({
   limits: HarnessConfigSchema.shape.limits.partial().optional(),
   routing: HarnessConfigSchema.shape.routing.partial().optional(),
   agent: HarnessConfigSchema.shape.agent.partial().optional(),
+  autoUpdate: HarnessConfigSchema.shape.autoUpdate.partial().optional(),
   enabledProviders: z.record(z.string().min(1), z.boolean()).optional(),
   defaultModels: z.record(z.string().min(1), z.string().min(1)).optional(),
 });
@@ -650,6 +720,7 @@ export function maskHarnessConfig(config: ServerRuntimeConfig) {
     sandbox: config.sandbox,
     workspace: config.workspace,
     audit: config.audit,
+    autoUpdate: config.autoUpdate,
     pricing: config.pricing,
     paths: config.paths,
   };
@@ -768,4 +839,8 @@ export const ImportSessionSchema = z.object({
       })
     )
     .max(5000),
+});
+
+export const RollbackModelSchema = z.object({
+  providerId: z.string().min(1),
 });
