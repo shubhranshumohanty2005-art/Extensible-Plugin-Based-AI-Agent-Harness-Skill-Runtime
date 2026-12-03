@@ -108,6 +108,25 @@ function userInitials(email: string | null | undefined, uid: string | null | und
   return source.slice(0, 2).toUpperCase();
 }
 
+const THEME_STORAGE_KEY = 'harness_studio_theme';
+
+function resolveInitialTheme(): 'dark' | 'light' {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_STORAGE_KEY) : null;
+    if (saved === 'dark' || saved === 'light') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors in restricted frames
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(prefers-color-scheme: light)').matches) {
+      return 'light';
+    }
+  }
+  return 'dark';
+}
+
 export function App() {
   const defaultBaseUrl =
     typeof window !== 'undefined' && window.location.origin.startsWith('http')
@@ -115,7 +134,15 @@ export function App() {
       : 'http://127.0.0.1:3100';
 
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>(resolveInitialTheme);
+  const [themeManuallySet, setThemeManuallySet] = useState<boolean>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_STORAGE_KEY) : null;
+      return saved === 'dark' || saved === 'light';
+    } catch {
+      return false;
+    }
+  });
   const [hash, setHash] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.hash || '#/' : '#/'
   );
@@ -211,6 +238,36 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (themeManuallySet || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setTheme(e.matches ? 'light' : 'dark');
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, [themeManuallySet]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(THEME_STORAGE_KEY, next);
+        }
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+    setThemeManuallySet(true);
+  }, []);
 
   const getToken = useCallback(async (): Promise<string | undefined> => {
     if (firebaseUser) return firebaseUser.getIdToken();
@@ -721,7 +778,7 @@ export function App() {
     return (
       <Landing
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={toggleTheme}
         onGoToLogin={() => navigate('#/login')}
         authConfig={authConfig}
       />
@@ -732,7 +789,7 @@ export function App() {
     return (
       <Login
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={toggleTheme}
         authConfig={authConfig}
         authConfigError={authConfigError}
         baseUrl={baseUrl}
@@ -847,7 +904,7 @@ export function App() {
           <button
             type="button"
             className="btn-icon"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onClick={toggleTheme}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
             title="Toggle theme"
             data-testid="theme-toggle-btn"

@@ -339,6 +339,43 @@ test.describe.serial('Phase 4 DAG Studio E2E', () => {
     expect(existsSync(path.join(createdWs, 'notes', 'summary.md'))).toBe(true);
     expect(readFileSync(path.join(createdWs, 'notes', 'summary.md'), 'utf8')).toContain('SQL injection');
 
+    // Toggle to dark mode (if OS prefers light), verify true-black palette, then toggle back to light & check unchanged
+    const initialTheme = await page.locator('html').getAttribute('data-theme');
+    if (initialTheme !== 'dark') {
+      await page.getByTestId('theme-toggle-btn').click();
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const darkPalette = await page.evaluate(() => {
+      const els = [
+        ['body', document.body],
+        ['sidebar', document.querySelector('.studio-sidebar')],
+        ['node', document.querySelector('.dag-node')],
+      ] as const;
+      const out: Record<string, { r: number; g: number; b: number } | null> = {};
+      for (const [k, el] of els) {
+        if (!el) {
+          out[k] = null;
+          continue;
+        }
+        const m = getComputedStyle(el).backgroundColor.match(/\d+/g);
+        out[k] = m && m.length >= 3 ? { r: Number(m[0]), g: Number(m[1]), b: Number(m[2]) } : null;
+      }
+      return out;
+    });
+    expect(darkPalette.body).toEqual({ r: 0, g: 0, b: 0 });
+    expect(darkPalette.sidebar).toEqual({ r: 10, g: 10, b: 10 });
+    expect(darkPalette.node).toEqual({ r: 17, g: 17, b: 17 });
+    for (const sample of [darkPalette.body!, darkPalette.sidebar!, darkPalette.node!]) {
+      expect(sample.b - sample.r).toBeLessThanOrEqual(8);
+    }
+
+    await page.getByTestId('theme-toggle-btn').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const lightBodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(lightBodyBg).toBe('rgb(241, 245, 249)');
+    await page.getByTestId('theme-toggle-btn').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
     if (process.env.CAPTURE_SCREENSHOTS === 'true') {
       mkdirSync(screenshotsDir, { recursive: true });
       await page.screenshot({ path: path.join(screenshotsDir, 'studio-dag.png'), fullPage: false });

@@ -22,6 +22,7 @@ import { DagCanvas } from './components/DagCanvas.js';
 import { NodeInspector } from './components/NodeInspector.js';
 import { replaySessionStream, streamSessionWithBearer } from './api.js';
 import { App } from './App.js';
+import stylesCss from './styles.css?raw';
 import { signInWithGoogle, signOutUser } from './firebase.js';
 import type { DagNodeDto } from './types.js';
 
@@ -48,6 +49,7 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     vi.restoreAllMocks();
     window.location.hash = '#/';
     sessionStorage.clear();
+    localStorage.clear();
   });
 
   it('transforms DAG tree into React Flow nodes/edges and collapses/expands long linear chains', () => {
@@ -766,5 +768,75 @@ describe('Phase 4 Studio Unit & RTL Tests', () => {
     expect(banner).toHaveTextContent(/Read-only viewer role/i);
     expect(screen.getByTestId('send-prompt-btn')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Create new session' })).toBeDisabled();
+  });
+
+  it('defines neutral true-black dark theme CSS tokens, leaves light unchanged, and persists theme + prefers-color-scheme', async () => {
+    const darkBlock = stylesCss.match(/:root,\s*\[data-theme="dark"\]\s*\{([\s\S]*?)\r?\n\}/)?.[1] ?? '';
+    const lightBlock = stylesCss.match(/\[data-theme="light"\]\s*\{([\s\S]*?)\r?\n\}/)?.[1] ?? '';
+
+    expect(darkBlock).toContain('--bg: #000000;');
+    expect(darkBlock).toContain('--surface: #0a0a0a;');
+    expect(darkBlock).toContain('--surface-2: #111111;');
+    expect(darkBlock).toContain('--border: #1f1f1f;');
+    expect(darkBlock).toContain('--border-strong: #2a2a2a;');
+    expect(darkBlock).toContain('--text: #f4f4f5;');
+    expect(darkBlock).toContain('--text-muted: #a1a1aa;');
+    expect(darkBlock).toContain('--xy-background-color: var(--bg);');
+
+    expect(lightBlock).toContain('--bg: #f1f5f9;');
+    expect(lightBlock).toContain('--surface: #ffffff;');
+    expect(lightBlock).toContain('--border: #cbd5e1;');
+    expect(lightBlock).toContain('--text: #0f172a;');
+    expect(lightBlock).toContain('--muted: #475569;');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok', authDisabled: false, providers: [] }), { status: 200 });
+        }
+        if (url.endsWith('/auth/config')) {
+          return new Response(
+            JSON.stringify({ mode: 'firebase', googleEnabled: true, projectId: 'proj-test', requireLogin: true }),
+            { status: 200 }
+          );
+        }
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-color-scheme: light)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const user = userEvent.setup();
+      window.location.hash = '#/login';
+      const firstMount = render(<App />);
+      await screen.findByTestId('login-card');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+
+      // Explicit toggle persists dark override in localStorage
+      await user.click(screen.getByTestId('theme-toggle-btn'));
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+      expect(localStorage.getItem('harness_studio_theme')).toBe('dark');
+      firstMount.unmount();
+
+      // Re-mount still obeys persisted dark even when OS prefers light
+      render(<App />);
+      await screen.findByTestId('login-card');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 });
