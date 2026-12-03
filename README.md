@@ -351,7 +351,7 @@ See [`docs/DEPLOY.md`](./docs/DEPLOY.md) for Firebase authorized-domain & servic
 ### API Server (Pre-built GHCR Image, `Dockerfile` & `docker-compose.yml`)
 ```bash
 # Pre-built public image from GitHub Container Registry
-docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
+docker pull ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.1
 
 docker run -d \
   --name agent-harness \
@@ -362,7 +362,7 @@ docker run -d \
   -e AUTH_DISABLED=false \
   -e SANDBOX_MODE=local \
   -v harness_data:/app/data \
-  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.0
+  ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.2.1
 ```
 
 ```powershell
@@ -449,7 +449,7 @@ pnpm dev:web
 
 ## Changelog, License & Manual QA
 
-See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.2.0`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
+See [`CHANGELOG.md`](./CHANGELOG.md) for the release history (`v1.0.0` through `v1.2.1`), [`LICENSE`](./LICENSE) for the MIT license, [`SECURITY.md`](./SECURITY.md) for key rotation and vulnerability reporting, and [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md) for the real-browser manual checklist. Highlights:
 
 1. **Updated live model defaults**: Replaced upstream `404` model IDs with `openai/gpt-oss-20b` (Groq), `nvidia/nemotron-3.5-lightning-30b-a3b` (NIM chat), and `nvidia/nemotron-3.5-embed-1b` (NIM embeddings).
 2. **Windows path-with-spaces spawning fix**: `scripts/smoke-emulator.ts` invokes `process.execPath` directly on `tsx/dist/cli.mjs` (`shell: false`).

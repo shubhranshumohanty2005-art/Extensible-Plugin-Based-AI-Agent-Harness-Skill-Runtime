@@ -2,6 +2,19 @@
 
 All notable changes across Phases 1 through 4 of **Extensible Plugin-Based AI Agent Harness & Skill Runtime**.
 
+## [1.2.1] - 2026-12-03
+
+### True-Black Dark Theme, Persistence & Contrast Polish
+
+### Changed
+- **Neutral True-Black Dark Palette (`packages/web/src/styles.css`, `packages/web/src/App.tsx`)**:
+  - Replaced blue-tinted navy dark surfaces (`#090e1a`, `#0f1628`, `#131c33`, `#233052`) with neutral true-black and near-black CSS custom properties (`--bg: #000000`, `--surface: #0a0a0a`, `--surface-2: #111111`, `--border: #1f1f1f`, `--border-strong: #2a2a2a`, `--border-control: #636363`, `--text: #f4f4f5`, `--text-muted: #a1a1aa`), matching React Flow `--xy-*` canvas/minimap/controls/edge overrides and dark scrollbars (`color-scheme: dark`), while leaving light mode and semantic branch/node-type/button accents unchanged.
+  - Added `localStorage` (`harness_studio_theme`) persistence and `prefers-color-scheme: light` initialization/listener for the Studio theme toggle.
+- **Tests & Documentation (`packages/web/src/studio.test.tsx`, `packages/web/vitest.config.ts`, `packages/web/e2e/studio.spec.ts`, `README.md`)**:
+  - Added unit/RTL and Playwright E2E assertions verifying neutral true-black computed backgrounds (`b - r <= 8`), unchanged light-mode styles, and persisted theme toggling; documented dark theme tokens in `README.md`.
+
+---
+
 ## [1.2.0] - 2026-12-03
 
 ### Scheduled Auto Fetch, Automatic Model Failover/Upgrade & Dependency Automation
