@@ -174,6 +174,7 @@ Set both `GROQ_API_KEY` and `NVIDIA_API_KEY` in `.env`:
 Tested live tool calling across configured OpenAI-compatible registries:
 - **Groq defaults**: `openai/gpt-oss-20b` (default), `qwen/qwen3.8-27b`, `openai/gpt-oss-120b` (note: Groq free-tier on-demand shares an `8,000` TPM quota, so single-provider bursts honor server `retry-after` hints automatically).
 - **NVIDIA NIM defaults**: `nvidia/nemotron-3.5-lightning-30b-a3b` (default), `nvidia/nemotron-3.5-bolt-e4b`, `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+- **Verified Tool-Calling Models & Token Budgets**: See [`docs/AUTO-UPDATE.md`](./docs/AUTO-UPDATE.md) for optional scheduled model probes, retirement failover, and weekly GitHub Actions dependency updates (`AUTO_UPDATE_ENABLED=false` by default).
 - **Default token budgets**: `RUN_TOKEN_BUDGET=50000` (`limits.runTokenBudget`) with an 80% (`budgetWarnRatio: 0.8`) wrap-up system hint (live multi-step audits typically consume `4,300–12,000` tokens), and `DAILY_TOKEN_BUDGET=200000` (`limits.dailyTokenBudget`) per user. Both can be changed via `.env`, `harness.config.json`, or **Admin -> Settings & Registry**.
 
 ---

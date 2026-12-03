@@ -170,3 +170,9 @@ docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-p
 # Inspect raw OCI manifest / attestation descriptors
 docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.13
 ```
+
+---
+
+## 7. Auto Fetch & Scheduled Maintenance
+
+For optional in-process model catalog sync, retirement failover, and weekly dependency update workflows, see [`AUTO-UPDATE.md`](./AUTO-UPDATE.md) (`AUTO_UPDATE_ENABLED=false` by default; container binaries never self-update).

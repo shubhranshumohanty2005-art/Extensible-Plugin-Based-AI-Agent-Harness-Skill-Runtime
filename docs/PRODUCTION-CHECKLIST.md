@@ -176,3 +176,5 @@ All release images remain tagged immutably in GHCR (`v1.1.11`, `v1.1.12`, etc.).
    curl -fsS http://127.0.0.1:3100/health
    curl -fsS http://127.0.0.1:3100/auth/config
    ```
+
+For scheduled model health checks, automatic model failover, and release alert banners, see [`AUTO-UPDATE.md`](./AUTO-UPDATE.md).
