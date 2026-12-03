@@ -1,6 +1,6 @@
 # Production Deployment Guide
 
-This guide covers deploying **Extensible Plugin-Based AI Agent Harness & Skill Runtime** safely to production (Docker, VPS, Render, Fly.io, or split static web + API hosting).
+This guide covers deploying **Extensible Plugin-Based AI Agent Harness & Skill Runtime** safely to production (Docker, VPS, Render, Fly.io, or split static web + API hosting). See also the pre-flight **[Production Readiness Checklist](./PRODUCTION-CHECKLIST.md)** for backups, volume mounts, rate limits, Caddy/nginx configs, and tag rollback steps.
 
 ---
 
