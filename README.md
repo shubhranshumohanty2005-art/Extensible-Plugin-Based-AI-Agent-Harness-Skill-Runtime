@@ -319,6 +319,25 @@ The web studio (`packages/web`) renders an interactive 4-pane IDE served directl
 ![Branch Diff & Groq vs NIM Cost Chart](docs/screenshots/branch-diff-cost.png)
 ![Admin Governance & Audit Export](docs/screenshots/admin-panel.png)
 
+### Theming
+
+Studio supports neutral true-black dark mode (`[data-theme="dark"]`, default unless OS `prefers-color-scheme: light` matches) and crisp light mode (`[data-theme="light"]`), persisted in `localStorage` (`harness_studio_theme`) via the header sun/moon toggle.
+
+Dark tokens are defined as CSS custom properties in [`packages/web/src/styles.css`](./packages/web/src/styles.css):
+
+| Token | Value | Purpose |
+| :--- | :--- | :--- |
+| `--bg` | `#000000` | Page background, React Flow canvas (`--xy-background-color`), console & JSON views |
+| `--surface` | `#0a0a0a` | Topbar, sidebars, inspector, composer dock, panels, cards & React Flow controls/minimap |
+| `--surface-2` | `#111111` | DAG node cards, inputs, selects, inner sidebar/metric cards & active tabs |
+| `--border` | `#1f1f1f` | Structural panel & divider borders |
+| `--border-strong` | `#2a2a2a` | Card, modal, node-card borders & dark scrollbar thumbs |
+| `--border-control` | `#636363` | High-contrast (`>= 3:1` WCAG AA) interactive input, select & ghost-button borders |
+| `--text` | `#f4f4f5` | Primary body text (`>= 17:1` contrast across all black surfaces) |
+| `--text-muted` | `#a1a1aa` | Secondary labels & timestamps (`>= 7.3:1` contrast) |
+
+To customize the palette, update `:root, [data-theme="dark"]` (and the `--xy-*` React Flow variables inside it) in [`packages/web/src/styles.css`](./packages/web/src/styles.css) without altering light-mode (`[data-theme="light"]`) or semantic badge/branch accent colors, then rebuild the bundle with `pnpm --filter @agent-harness/web build`.
+
 ---
 
 ## Deployment Notes
