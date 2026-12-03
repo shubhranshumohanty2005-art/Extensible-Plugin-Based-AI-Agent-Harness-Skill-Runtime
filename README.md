@@ -355,6 +355,13 @@ $env:COMPOSE_PROFILES="docker-sandbox"; docker compose up --build harness-server
 ```
 Deploy on **Render**, **Fly.io**, or a **VPS** with persistent volume `/app/data` for SQLite (`DB_PATH=/app/data/harness.db`) and Firebase Admin credentials set in environment variables (`AUTH_DISABLED=false`).
 
+### When you are ready to host
+- **Pick a hosting target**: Choose a VM/VPS (with Caddy or nginx) or a container PaaS (Render, Fly.io, or split static Studio on Firebase Hosting / Cloudflare Pages + container API).
+- **Note the `docker.sock` sandbox limitation**: Most PaaS hosts prohibit mounting `/var/run/docker.sock`, so keep `SANDBOX_MODE=local` there (or use a VM/VPS if sibling container execution is needed).
+- **Mount persistent volumes**: Persist both `/app/data` (`DB_PATH=/app/data/harness.db` for SQLite/embeddings) and `/app/workspaces` (`HARNESS_WORKSPACES_DIR=/app/workspaces`).
+- **Update Firebase Authorized domains**: Add your live hostname under Firebase Console **Authentication -> Settings -> Authorized domains** and verify Google OAuth login per [`docs/MANUAL-TEST.md`](./docs/MANUAL-TEST.md).
+- **Set production secrets on the host**: Configure live `GROQ_API_KEY` / `NVIDIA_API_KEY`, Firebase Admin SDK credentials, `BOOTSTRAP_ADMIN_EMAIL`, `CORS_ORIGINS`, and `AUTH_DISABLED=false` / `MOCK_PROVIDER=false` following [`docs/PRODUCTION-CHECKLIST.md`](./docs/PRODUCTION-CHECKLIST.md).
+
 ---
 
 ## Launcher & CLI Reference (`run.bat` / `run.sh` / `pnpm`)
