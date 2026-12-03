@@ -156,17 +156,17 @@ Run these checks right after rollout:
 
 ## 6. Verify the Image
 
-Release container images pushed to GHCR by [`.github/workflows/release.yml`](../.github/workflows/release.yml) are scanned before push with Trivy (`HIGH,CRITICAL`, `--ignore-unfixed`) and published with embedded Docker Buildx SLSA provenance (`provenance: true`) and SPDX SBOM (`sbom: true`) OCI attestations.
+Release container images pushed to GHCR by [`.github/workflows/release.yml`](../.github/workflows/release.yml) are scanned before push with Trivy (`HIGH,CRITICAL`, `--ignore-unfixed`), attested via GitHub Artifact Attestations (`actions/attest-build-provenance`, `push-to-registry: true`), and published with embedded Docker Buildx SLSA provenance (`provenance: true`) and SPDX SBOM (`sbom: true`) OCI attestations. Published `:latest` images are also re-scanned weekly by [`.github/workflows/image-scan.yml`](../.github/workflows/image-scan.yml).
 
-Inspect the manifest index and attestation records for any published tag:
+Verify cryptographic build provenance and inspect the OCI manifest index and SBOM descriptors for any published tag:
 
 ```bash
+# Verify GitHub Artifact Attestation / Sigstore provenance against the OCI registry
+gh attestation verify oci://ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11 --owner shubhranshumohanty2005-art
+
 # Show multi-platform index entries, SLSA provenance, and SPDX SBOM attestation digests
 docker buildx imagetools inspect ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 
 # Inspect raw OCI manifest / attestation descriptors
 docker buildx imagetools inspect --raw ghcr.io/shubhranshumohanty2005-art/extensible-plugin-based-ai-agent-harness-skill-runtime:v1.1.11
 ```
-
-> [!NOTE]
-> The release workflow attaches attestations directly as OCI image index manifests via `docker/build-push-action` (`provenance: true`, `sbom: true`) rather than GitHub Artifact Attestations (`actions/attest-build-provenance`), so use `docker buildx imagetools inspect` rather than `gh attestation verify` to inspect them.

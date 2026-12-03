@@ -415,6 +415,7 @@ pnpm dev:web
 ## Known advisories
 
 - **`pnpm audit` / `pnpm audit --prod`**: `0` known vulnerabilities.
+- **Container & Weekly Image Scanning**: [`.github/workflows/release.yml`](./.github/workflows/release.yml) gates GHCR pushes with Trivy (`CRITICAL,HIGH`, `--ignore-unfixed`) and attaches GitHub Artifact Attestations + Buildx provenance/SBOM; [`.github/workflows/image-scan.yml`](./.github/workflows/image-scan.yml) re-scans the published `:latest` GHCR image weekly on Mondays (plus manual `workflow_dispatch`).
 - **Transitive deprecation warning (`node-domexception@1.0.0`)**: Pulled transitively by `firebase-admin@14.5.1` -> `@google-cloud/storage` / `google-auth-library` -> `gaxios` / `teeny-request` -> `node-fetch@3.3.2` -> `fetch-blob@3.2.0` / `formdata-polyfill@4.0.10`. It carries no security advisory (deprecated solely because Node 17+ provides global `DOMException`), and is kept without an artificial `pnpm.overrides` replacement so `fetch-blob` module resolution remains intact until upstream migrates to native `fetch`.
 
 ---
