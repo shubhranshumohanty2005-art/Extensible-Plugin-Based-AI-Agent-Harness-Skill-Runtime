@@ -1,0 +1,92 @@
+name: Scheduled Dependency Updates
+
+on:
+  schedule:
+    # Weekly on Mondays at 03:00 IST (Sundays 21:30 UTC)
+    - cron: "30 21 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-updates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies cleanly
+        run: pnpm install --frozen-lockfile
+
+      - name: Check outdated packages and audit status
+        id: report
+        run: |
+          {
+            echo "## Dependency Health Check"
+            echo ""
+            echo "### Outdated (recursive)"
+            echo '```text'
+            pnpm outdated -r || true
+            echo '```'
+            echo ""
+            echo "### Security Audit (production)"
+            echo '```text'
+            pnpm audit --prod || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply safe minor/patch updates within semver ranges
+        id: update
+        run: |
+          pnpm update --recursive
+          if [ -n "$(git status --porcelain -- pnpm-lock.yaml package.json packages/*/package.json)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify build, typecheck, lint & secret-scan after updates
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          pnpm run secret-scan
+          pnpm -r build
+          pnpm -r typecheck
+          pnpm run lint
+          pnpm audit --prod --audit-level=high
+
+      - name: Open Pull Request for minor/patch updates
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: chore/auto-update-deps
+          delete-branch: true
+          commit-message: "chore(deps): update minor/patch dependencies"
+          title: "chore(deps): scheduled minor/patch dependency updates"
+          body: |
+            Automated weekly minor/patch dependency update (`pnpm update --recursive`, major versions excluded).
+
+            - Lockfile synced via `pnpm-lock.yaml`
+            - Verified with `secret-scan`, `build`, `typecheck`, `lint`, and `pnpm audit --prod --audit-level=high`
+            - Required CI checks (`build-test-and-docker`) must pass before merging into `main`.
+          labels: |
+            dependencies
